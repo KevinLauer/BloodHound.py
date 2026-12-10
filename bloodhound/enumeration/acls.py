@@ -173,7 +173,7 @@ def parse_binary_acl(entry, entrytype, acl, objecttype_guid_map, adminsdholder_h
     acl data as argument. This is then returned and processed back in the main process
     """
     # Objects that can contain other objects have the hashes of their inheritable ACEs
-    has_inheritance_hashes = entrytype in ['domain', 'organizational-unit', 'container']
+    has_inheritance_hashes = entrytype in ['domain', 'organizational-unit', 'container', 'site']
     if not acl:
         if has_inheritance_hashes:
             entry['InheritanceHashes'] = []
@@ -186,6 +186,9 @@ def parse_binary_acl(entry, entrytype, acl, objecttype_guid_map, adminsdholder_h
     entry['Properties']['isaclprotected'] = sd.has_control(sd.PD)
     if has_inheritance_hashes:
         entry['InheritanceHashes'] = get_inheritance_hashes(sd)
+    # Like SharpHound, ACEs on site servers and subnets are not collected
+    if entrytype in ['siteserver', 'sitesubnet']:
+        return entry, []
     # Objects that are protected by AdminSDHolder have the same explicit ACEs as the AdminSDHolder object
     if adminsdholder_hash and entrytype in ['user', 'group', 'computer']:
         implicit_acl_hash = calculate_implicit_acl_hash(sd)
@@ -267,7 +270,7 @@ def parse_binary_acl(entry, entrytype, acl, objecttype_guid_map, adminsdholder_h
             writeprivs = ace_object.acedata.mask.has_priv(ACCESS_MASK.ADS_RIGHT_DS_WRITE_PROP)
             if writeprivs:
                 # GenericWrite, unless it was already added above because of the generic write mask
-                if entrytype in ['user', 'group', 'computer', 'gpo', 'organizational-unit', 'domain',
+                if entrytype in ['user', 'group', 'computer', 'gpo', 'organizational-unit', 'domain', 'site',
                                  'aiaca', 'rootca', 'enterpriseca', 'ntauthstore', 'certtemplate', 'issuancepolicy'] \
                     and not ace_object.acedata.has_flag(ACCESS_ALLOWED_OBJECT_ACE.ACE_OBJECT_TYPE_PRESENT) \
                     and not mask.has_priv(ACCESS_MASK.GENERIC_WRITE):
@@ -279,7 +282,7 @@ def parse_binary_acl(entry, entrytype, acl, objecttype_guid_map, adminsdholder_h
                     relations.append(build_relation(sid, 'AddAllowedToAct', '', inherited=is_inherited, inheritance_hash=ace_hash))
                 if entrytype in ['computer', 'user'] and can_write_property(ace_object, EXTRIGHTS_GUID_MAPPING['UserAccountRestrictionsSet']):
                     relations.append(build_relation(sid, 'WriteAccountRestrictions', '', inherited=is_inherited, inheritance_hash=ace_hash))
-                if entrytype in ['organizational-unit', 'domain'] and can_write_property(ace_object, EXTRIGHTS_GUID_MAPPING['WriteGPLink']):
+                if entrytype in ['organizational-unit', 'domain', 'site'] and can_write_property(ace_object, EXTRIGHTS_GUID_MAPPING['WriteGPLink']):
                     relations.append(build_relation(sid, 'WriteGPLink', '', inherited=is_inherited, inheritance_hash=ace_hash))
 
 
@@ -367,7 +370,7 @@ def parse_binary_acl(entry, entrytype, acl, objecttype_guid_map, adminsdholder_h
 
             if mask.has_priv(ACCESS_MASK.ADS_RIGHT_DS_WRITE_PROP):
                 # Genericwrite is only for properties, don't skip after
-                if entrytype in ['user', 'group', 'computer', 'gpo', 'organizational-unit', 'domain',
+                if entrytype in ['user', 'group', 'computer', 'gpo', 'organizational-unit', 'domain', 'site',
                                  'aiaca', 'rootca', 'enterpriseca', 'ntauthstore', 'certtemplate', 'issuancepolicy']:
                     relations.append(build_relation(sid, 'GenericWrite', inherited=is_inherited, inheritance_hash=ace_hash))
 

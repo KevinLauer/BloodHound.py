@@ -50,9 +50,10 @@ class ConfigurationEnumerator(object):
                                 search_scope=search_scope,
                                 query_sd='acl' in self.collect)
 
-    def get_base_object(self, entry, entrytype):
+    def get_base_object(self, entry, entrytype, parent_dn=None):
         """
-        Get the properties, ACL and container that are common for all object types
+        Get the properties, ACL and container that are common for all object types.
+        By default the object is contained by its parent object, unless parent_dn is given.
         """
         distinguishedname = ADUtils.get_entry_property(entry, 'distinguishedName')
         data = {
@@ -70,7 +71,10 @@ class ConfigurationEnumerator(object):
         }
         data['Properties'].update(ADUtils.get_common_properties(entry))
         if 'container' in self.collect:
-            data['ContainedBy'] = self.addomain.get_parent_object(distinguishedname)
+            if parent_dn:
+                data['ContainedBy'] = self.addomain.get_dn_from_cache_or_ldap(parent_dn)
+            else:
+                data['ContainedBy'] = self.addomain.get_parent_object(distinguishedname)
         if 'acl' in self.collect:
             _, aces = parse_binary_acl(data, entrytype, ADUtils.get_entry_property(entry, 'nTSecurityDescriptor', raw=True),
                                        self.addc.objecttype_guid_map)

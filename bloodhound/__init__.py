@@ -30,6 +30,7 @@ from bloodhound.enumeration.computers import ComputerEnumerator
 from bloodhound.enumeration.memberships import MembershipEnumerator
 from bloodhound.enumeration.domains import DomainEnumerator
 from bloodhound.enumeration.adcs import ADCSEnumerator
+from bloodhound.enumeration.sites import SiteEnumerator
 
 """
 BloodHound.py is a Python port of BloodHound, designed to run on Linux and Windows.
@@ -90,7 +91,7 @@ class BloodHound(object):
             # We need to know which computers to query regardless
             # We also need the domains to have a mapping from NETBIOS -> FQDN for local admins
             self.pdc.prefetch_info('objectprops' in collect, 'acl' in collect, cache_computers=True)
-        elif 'trusts' in collect or 'certservices' in collect:
+        elif 'trusts' in collect or 'certservices' in collect or 'site' in collect:
             # Prefetch domains
             self.pdc.get_domains('acl' in collect)
         if 'trusts' in collect or 'acl' in collect or 'objectprops' in collect:
@@ -104,6 +105,9 @@ class BloodHound(object):
         if 'certservices' in collect:
             adcs_enum = ADCSEnumerator(self.ad, self.pdc, collect)
             adcs_enum.enumerate_adcs(timestamp=timestamp, fileNamePrefix=fileNamePrefix)
+        if 'site' in collect:
+            site_enum = SiteEnumerator(self.ad, self.pdc, collect)
+            site_enum.enumerate_sites(timestamp=timestamp, fileNamePrefix=fileNamePrefix)
         MembershipEnumerator.write_wellknown_principals(self.ad, collect, timestamp=timestamp, fileNamePrefix=fileNamePrefix)
         end_time = time.time()
         minutes, seconds = divmod(int(end_time-start_time),60)
@@ -115,12 +119,12 @@ def resolve_collection_methods(methods):
     """
     valid_methods = ['group', 'localadmin', 'session', 'trusts', 'default', 'all', 'loggedon',
                      'objectprops', 'experimental', 'acl', 'dcom', 'rdp', 'psremote', 'dconly',
-                     'container', 'certservices']
+                     'container', 'certservices', 'site']
     default_methods = ['group', 'localadmin', 'session', 'trusts']
     # Similar to SharpHound, All is not really all, it excludes loggedon
-    all_methods = ['group', 'localadmin', 'session', 'trusts', 'objectprops', 'acl', 'dcom', 'rdp', 'psremote', 'container', 'certservices']
+    all_methods = ['group', 'localadmin', 'session', 'trusts', 'objectprops', 'acl', 'dcom', 'rdp', 'psremote', 'container', 'certservices', 'site']
     # DC only, does not collect to computers
-    dconly_methods = ['group', 'trusts', 'objectprops', 'acl', 'container', 'certservices']
+    dconly_methods = ['group', 'trusts', 'objectprops', 'acl', 'container', 'certservices', 'site']
     if ',' in methods:
         method_list = [method.lower() for method in methods.split(',')]
         validated_methods = []
@@ -176,7 +180,7 @@ def main():
                         default='Default',
                         help='Which information to collect. Supported: Group, LocalAdmin, Session, '
                              'Trusts, Default (all previous), DCOnly (no computer connections), DCOM, RDP,'
-                             'PSRemote, LoggedOn, Container, ObjectProps, ACL, CertServices, All (all except LoggedOn). '
+                             'PSRemote, LoggedOn, Container, ObjectProps, ACL, CertServices, Site, All (all except LoggedOn). '
                              'You can specify more than one by separating them with a comma. (default: Default)')
     parser.add_argument('-d',
                         '--domain',
