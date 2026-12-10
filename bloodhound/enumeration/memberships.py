@@ -233,8 +233,6 @@ class MembershipEnumerator(object):
                 # this is solely for consistency with acl parsing, the performance improvement is probably minimal
                 self.result_q.put(user)
 
-        self.write_default_users()
-
         # If we are parsing ACLs, close the parsing pool first
         # then close the result queue and join it
         if acl and not self.disable_pooling:
@@ -303,7 +301,7 @@ class MembershipEnumerator(object):
             }
             if sid in ADUtils.WELLKNOWN_SIDS:
                 # Prefix it with the domain
-                group['ObjectIdentifier'] = '%s-%s' % (self.addomain.domain.upper(), sid)
+                group['ObjectIdentifier'] = self.addomain.get_wellknown_identifier(sid, collected=True)
             if with_properties:
                 group['Properties'].update(ADUtils.get_common_properties(entry))
                 group['Properties']['admincount'] = ADUtils.get_entry_property(entry, 'adminCount', default=0) == 1
@@ -738,37 +736,10 @@ class MembershipEnumerator(object):
         data['Aces'] += self.aceresolver.resolve_aces(aces)
         self.result_q.put(data)
 
-    def write_default_users(self):
-        """
-        Write built-in users to users.json file
-        """
-
-        domainsid = self.addomain.domain_object.sid
-        domainname = self.addomain.domain.upper()
-
-        user = {
-            "AllowedToDelegate": [],
-            "ObjectIdentifier": "%s-S-1-5-20" % domainname,
-            "PrimaryGroupSID": None,
-            "Properties": {
-                "domain": domainname,
-                "domainsid": self.addomain.domain_object.sid,
-                "name": "NT AUTHORITY@%s" % domainname,
-                "highvalue": False,
-            },
-            "Aces": [],
-            "SPNTargets": [],
-            "HasSIDHistory": [],
-            "IsDeleted": False,
-            "ContainedBy": None,
-            "IsACLProtected": False,
-        }
-        self.result_q.put(user)
-
-
     def write_default_groups(self):
         """
-        Put default groups in the groups.json file
+        Put the Enterprise Domain Controllers group in the groups.json file, and make
+        sure placeholders for the common well-known principals are written
         """
 
         # Domain controllers
@@ -779,12 +750,13 @@ class MembershipEnumerator(object):
             "IsDeleted": False,
             "IsACLProtected": False,
             "ContainedBy": None,
-            "ObjectIdentifier": "%s-S-1-5-9" % rootdomain,
+            "ObjectIdentifier": self.addomain.get_wellknown_identifier('S-1-5-9', collected=True),
             "Properties": {
                 "domain": rootdomain.upper(),
                 "name": "ENTERPRISE DOMAIN CONTROLLERS@%s" % rootdomain,
             },
             "Members": [],
+            "HasSIDHistory": [],
             "Aces": []
         }
         for entry in entries:
@@ -796,56 +768,73 @@ class MembershipEnumerator(object):
             group["Members"].append(memberdata)
         self.result_q.put(group)
 
-        domainsid = self.addomain.domain_object.sid
-        domainname = self.addomain.domain.upper()
+        # These common principals are always written, also when they are not referenced
+        for sid in ('S-1-1-0', 'S-1-5-11', 'S-1-5-4', 'S-1-5-20'):
+            self.addomain.get_wellknown_identifier(sid)
 
-        # Everyone
-        evgroup = {
-            "IsDeleted": False,
-            "IsACLProtected": False,
-            "ContainedBy": None,
-            "ObjectIdentifier": "%s-S-1-1-0" % domainname,
-            "Properties": {
-                "domain": domainname,
-                "domainsid": self.addomain.domain_object.sid,
-                "name": "EVERYONE@%s" % domainname,
-            },
-            "Members": [],
-            "Aces": []
+    @staticmethod
+    def write_wellknown_principals(addomain, collect, timestamp="", fileNamePrefix=""):
+        """
+        Write placeholder objects for the well-known principals (such as Everyone or
+        Authenticated Users) that are referenced in the output but are not real AD objects.
+        These are added to the users/groups/computers files depending on their type.
+        """
+        objects = {
+            'users': [],
+            'groups': [],
+            'computers': []
         }
-        self.result_q.put(evgroup)
+        with addomain.wellknown_lock:
+            principals = sorted(addomain.wellknown_principals.items())
+        for objectid, principal in principals:
+            if principal['collected']:
+                continue
+            name, sidtype = ADUtils.WELLKNOWN_SIDS[principal['sid']]
+            placeholder = {
+                "ObjectIdentifier": objectid,
+                "Properties": {
+                    "name": ('%s@%s' % (name, principal['domain'])).upper(),
+                    "domain": principal['domain'],
+                    # These objects do not exist in AD, so BloodHound should not try to reconcile them
+                    "reconcile": False,
+                },
+                "Aces": [],
+                "HasSIDHistory": [],
+                "IsDeleted": False,
+                "IsACLProtected": False,
+                "ContainedBy": None,
+            }
+            if principal['domain'] == addomain.domain.upper():
+                placeholder['Properties']['domainsid'] = addomain.domain_object.sid
+            if sidtype == 'USER':
+                placeholder.update({
+                    "AllowedToDelegate": [],
+                    "DomainSID": None,
+                    "PrimaryGroupSID": None,
+                    "SPNTargets": [],
+                    "UnconstrainedDelegation": False,
+                })
+                objects['users'].append(placeholder)
+            elif sidtype == 'COMPUTER':
+                placeholder.update({
+                    "AllowedToAct": [],
+                    "PrimaryGroupSID": None,
+                    "DumpSMSAPassword": [],
+                })
+                objects['computers'].append(placeholder)
+            else:
+                placeholder['Members'] = []
+                objects['groups'].append(placeholder)
 
-        # Authenticated users
-        augroup = {
-            "IsDeleted": False,
-            "IsACLProtected": False,
-            "ContainedBy": None,
-            "ObjectIdentifier": "%s-S-1-5-11" % domainname,
-            "Properties": {
-                "domain": domainname,
-                "domainsid": self.addomain.domain_object.sid,
-                "name": "AUTHENTICATED USERS@%s" % domainname,
-            },
-            "Members": [],
-            "Aces": []
-        }
-        self.result_q.put(augroup)
-
-        # Interactive
-        iugroup = {
-            "IsDeleted": False,
-            "IsACLProtected": False,
-            "ContainedBy": None,
-            "ObjectIdentifier": "%s-S-1-5-4" % domainname,
-            "Properties": {
-                "domain": domainname,
-                "domainsid": self.addomain.domain_object.sid,
-                "name": "INTERACTIVE@%s" % domainname,
-            },
-            "Members": [],
-            "Aces": []
-        }
-        self.result_q.put(iugroup)
+        methods = methods_value(collect)
+        for enumtype, records in objects.items():
+            if not records:
+                continue
+            if fileNamePrefix != None:
+                filename = fileNamePrefix + '_' + timestamp + enumtype + '.json'
+            else:
+                filename = timestamp + enumtype + '.json'
+            OutputWorker.add_objects(records, enumtype, filename, methods)
 
     def do_container_collection(self, timestamp="", fileNamePrefix=""):
         self.enumerate_gpos(timestamp, fileNamePrefix)

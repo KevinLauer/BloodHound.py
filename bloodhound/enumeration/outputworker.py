@@ -25,12 +25,41 @@
 import logging
 import codecs
 import json
+import os
 
 from bloodhound.enumeration.metadata import dumps
 
 MAX_ENTRIES = 40000
 
 class OutputWorker(object):
+    @staticmethod
+    def add_objects(objects, enumtype, filename, methods=0):
+        """
+        Add objects to an output file that was already written by one of the workers
+        below, or create the file if it does not exist yet.
+        """
+        data = ','.join(json.dumps(obj) for obj in objects)
+        if not os.path.exists(filename):
+            with codecs.open(filename, 'w', 'utf-8') as out:
+                out.write('{"data":[%s],"meta":%s}' % (data, dumps(enumtype, len(objects), methods)))
+            return
+        with open(filename, 'rb+') as out:
+            # The file ends with the metadata, which is written by the workers.
+            # Read the last part of the file to replace it.
+            out.seek(0, os.SEEK_END)
+            size = out.tell()
+            out.seek(max(0, size - 4096))
+            tail = out.read()
+            marker = tail.rfind(b'],"meta":')
+            meta = json.loads(tail[marker + len(b'],"meta":'):-1].decode('utf-8'))
+            meta['count'] += len(objects)
+            # Only add a separator if there is already data in the file
+            if not tail[:marker].rstrip().endswith(b'['):
+                data = ',' + data
+            out.seek(size - len(tail) + marker)
+            out.truncate()
+            out.write(('%s],"meta":%s}' % (data, json.dumps(meta))).encode('utf-8'))
+
     @staticmethod
     def write_worker(result_q, computers_filename, methods=0):
         """

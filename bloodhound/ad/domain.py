@@ -26,6 +26,7 @@ import itertools
 import traceback
 import codecs
 import json
+import threading
 import ldap3
 import ipaddress
 
@@ -718,6 +719,9 @@ class AD(object):
         # holds only direct bloodhound output
         self.dncache = {}
         self.newsidcache = SidCache()
+        # Well-known principals that are referenced in the output, by ObjectIdentifier
+        self.wellknown_principals = {}
+        self.wellknown_lock = threading.Lock()
         # Create SID cache for computer accounts
         self.computersidcache = SidCache()
         # Object Resolver, initialized later
@@ -884,12 +888,32 @@ class AD(object):
             resolved_entry = ADUtils.resolve_ad_entry(qobject)
             if not resolved_entry['objectid']:
                 return None
+            # Well-known principals are stored as foreign security principals
+            sid = ADUtils.get_entry_property(qobject, 'objectSid')
+            if sid in ADUtils.WELLKNOWN_SIDS and resolved_entry['objectid'] != sid:
+                resolved_entry['objectid'] = self.get_wellknown_identifier(sid, ADUtils.ldap2domain(distinguishedname))
             linkentry = {
                 "ObjectIdentifier": resolved_entry['objectid'],
                 "ObjectType": resolved_entry['type'].capitalize()
             }
             self.dncache[distinguishedname.upper()] = linkentry
         return linkentry
+
+    def get_wellknown_identifier(self, sid, domain=None, collected=False):
+        """
+        Get the ObjectIdentifier of a well-known principal, which is prefixed with
+        the domain name. The principal is remembered so that a placeholder object
+        can be written for it, unless it is collected as a real object.
+        """
+        if sid == 'S-1-5-9':
+            # Enterprise Domain Controllers is a forest wide group
+            domain = self.objectresolver.addc.get_root_domain()
+        domain = (domain or self.domain).upper()
+        objectid = '%s-%s' % (domain, sid)
+        with self.wellknown_lock:
+            principal = self.wellknown_principals.setdefault(objectid, {'sid': sid, 'domain': domain, 'collected': False})
+            principal['collected'] = principal['collected'] or collected
+        return objectid
 
 """
 Active Directory Domain

@@ -67,9 +67,12 @@ class ADUtils(object):
         "S-1-5-15": ("This Organization", "GROUP"),
         "S-1-5-17": ("IUSR", "USER"),
         "S-1-5-18": ("Local System", "USER"),
-        "S-1-5-19": ("NT Authority", "USER"),
+        "S-1-5-19": ("Local Service", "USER"),
         "S-1-5-20": ("Network Service", "USER"),
-        "S-1-5-80-0": ("All Services ", "GROUP"),
+        "S-1-5-21-0-0-0-496": ("Compounded Authentication", "GROUP"),
+        "S-1-5-21-0-0-0-497": ("Claims Valid", "GROUP"),
+        "S-1-5-80": ("Service", "GROUP"),
+        "S-1-5-80-0": ("All Services", "GROUP"),
         "S-1-5-32-544": ("Administrators", "GROUP"),
         "S-1-5-32-545": ("Users", "GROUP"),
         "S-1-5-32-546": ("Guests", "GROUP"),
@@ -97,8 +100,26 @@ class ADUtils(object):
         "S-1-5-32-577": ("RDS Management Servers", "GROUP"),
         "S-1-5-32-578": ("Hyper-V Administrators", "GROUP"),
         "S-1-5-32-579": ("Access Control Assistance Operators", "GROUP"),
-        "S-1-5-32-580": ("Access Control Assistance Operators", "GROUP"),
-        "S-1-5-32-582": ("Storage Replica Administrators", "GROUP")
+        "S-1-5-32-580": ("Remote Management Users", "GROUP"),
+        "S-1-5-32-581": ("System Managed Accounts Group", "GROUP"),
+        "S-1-5-32-582": ("Storage Replica Administrators", "GROUP"),
+        "S-1-5-32-583": ("Device Owners", "GROUP"),
+        "S-1-5-64-10": ("NTLM Authentication", "GROUP"),
+        "S-1-5-64-14": ("Schannel Authentication", "GROUP"),
+        "S-1-5-64-21": ("Digest Authentication", "GROUP"),
+        "S-1-5-65-1": ("This Organization Certificate", "GROUP"),
+        "S-1-5-82": ("IIS AppPool", "GROUP"),
+        "S-1-5-90": ("Window Manager\\Window Manager Group", "GROUP"),
+        "S-1-5-96": ("Font Driver Host\\UMFD-0", "COMPUTER"),
+        "S-1-5-113": ("Local Account", "USER"),
+        "S-1-5-114": ("Local Account and Member of Administrators Group", "USER"),
+        "S-1-5-1000": ("Other Organization", "GROUP"),
+        "S-1-18-1": ("Authentication Authority Asserted Identity", "GROUP"),
+        "S-1-18-2": ("Service Asserted Identity", "GROUP"),
+        "S-1-18-3": ("Fresh Public Key Identity", "GROUP"),
+        "S-1-18-4": ("Key Trust", "GROUP"),
+        "S-1-18-5": ("MFA Key Property", "GROUP"),
+        "S-1-18-6": ("Attested Key Property", "GROUP")
     }
 
     FUNCTIONAL_LEVELS = {
@@ -489,7 +510,7 @@ class AceResolver(object):
             }
             # Is it a well-known sid?
             if ace['sid'] in ADUtils.WELLKNOWN_SIDS:
-                out['PrincipalSID'] = u'%s-%s' % (self.addomain.domain.upper(), ace['sid'])
+                out['PrincipalSID'] = self.addomain.get_wellknown_identifier(ace['sid'])
                 out['PrincipalType'] = ADUtils.WELLKNOWN_SIDS[ace['sid']][1].capitalize()
             else:
                 try:
@@ -526,7 +547,7 @@ class AceResolver(object):
         out = {}
         # Is it a well-known sid?
         if sid in ADUtils.WELLKNOWN_SIDS:
-            out['ObjectIdentifier'] = u'%s-%s' % (self.addomain.domain.upper(), sid)
+            out['ObjectIdentifier'] = self.addomain.get_wellknown_identifier(sid)
             out['ObjectType'] = ADUtils.WELLKNOWN_SIDS[sid][1].capitalize()
         else:
             try:
