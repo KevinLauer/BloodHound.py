@@ -39,7 +39,8 @@ If you want to restrict collection, specify the `--collectionmethod` parameter, 
 - *DCOM* - Performs Distributed COM Users collection
 - *Container* - Performs container collection (GPO/Organizational Units/Default containers)
 - *PSRemote* - Performs Remote Management (PS Remoting) Users collection
-- *DCOnly* - Runs all collection methods that can be queried from the DC only, no connection to member hosts/servers needed. This is equal to Group,Acl,Trusts,ObjectProps,Container
+- *CertServices* - Performs AD Certificate Services collection (certificate templates, Enterprise CAs, root CAs, AIA CAs, NTAuth store and issuance policies)
+- *DCOnly* - Runs all collection methods that can be queried from the DC only, no connection to member hosts/servers needed. This is equal to Group,Acl,Trusts,ObjectProps,Container,CertServices
 - *Session* - Performs session collection
 - *Acl* - Performs ACL collection
 - *Trusts* - Performs domain trust enumeration

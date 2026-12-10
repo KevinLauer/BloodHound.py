@@ -43,8 +43,26 @@ EXTRIGHTS_GUID_MAPPING = {
     "UserForceChangePassword": string_to_bin("00299570-246d-11d0-a768-00aa006e0529"),
     "AllowedToAct": string_to_bin("3f78c3e5-f79a-46bd-a0b8-9d18116ddc79"),
     "UserAccountRestrictionsSet": string_to_bin("4c164200-20c0-11d0-a768-00aa006e0529"),
-    "WriteGPLink": string_to_bin("f30e3bbe-9ff0-11d1-b603-0000f80367c1")
+    "WriteGPLink": string_to_bin("f30e3bbe-9ff0-11d1-b603-0000f80367c1"),
+    "Enroll": string_to_bin("0e10c968-78fb-11d2-90d4-00c04f79dc55"),
+    "PKINameFlag": string_to_bin("ea1dddc4-60ff-416e-8cc0-17cee534bce7"),
+    "PKIEnrollmentFlag": string_to_bin("d15ef7d8-f226-46db-ae79-b34e560bd12c")
 }
+
+# Schema class GUIDs of the AD CS object types, used to check if inherited ACEs apply to them
+ADCS_OBJECT_TYPE_GUIDS = {
+    'rootca': '3fdfee50-47f4-11d1-a9c3-0000f80367c1',
+    'aiaca': '3fdfee50-47f4-11d1-a9c3-0000f80367c1',
+    'ntauthstore': '3fdfee50-47f4-11d1-a9c3-0000f80367c1',
+    'enterpriseca': 'ee4aa692-3bba-11d2-90cc-00c04fd91ab1',
+    'certtemplate': 'e5209ca2-3bba-11d2-90cc-00c04fd91ab1',
+    'issuancepolicy': '37cfd85c-6719-4ad8-8f9e-8678ba627563',
+}
+
+# Rights of the CertificationAuthorityRights enum
+CA_RIGHT_MANAGE_CA = 0x00000001
+CA_RIGHT_MANAGE_CERTIFICATES = 0x00000002
+CA_RIGHT_ENROLL = 0x00000200
 
 # Creator Owner, Local System and Principal Self are ignored
 IGNORED_SIDS = ["S-1-3-0", "S-1-5-18", "S-1-5-10"]
@@ -249,7 +267,8 @@ def parse_binary_acl(entry, entrytype, acl, objecttype_guid_map, adminsdholder_h
             writeprivs = ace_object.acedata.mask.has_priv(ACCESS_MASK.ADS_RIGHT_DS_WRITE_PROP)
             if writeprivs:
                 # GenericWrite, unless it was already added above because of the generic write mask
-                if entrytype in ['user', 'group', 'computer', 'gpo', 'organizational-unit', 'domain'] \
+                if entrytype in ['user', 'group', 'computer', 'gpo', 'organizational-unit', 'domain',
+                                 'aiaca', 'rootca', 'enterpriseca', 'ntauthstore', 'certtemplate', 'issuancepolicy'] \
                     and not ace_object.acedata.has_flag(ACCESS_ALLOWED_OBJECT_ACE.ACE_OBJECT_TYPE_PRESENT) \
                     and not mask.has_priv(ACCESS_MASK.GENERIC_WRITE):
                     relations.append(build_relation(sid, 'GenericWrite', inherited=is_inherited, inheritance_hash=ace_hash))
@@ -283,6 +302,12 @@ def parse_binary_acl(entry, entrytype, acl, objecttype_guid_map, adminsdholder_h
                     if ace_object.acedata.data.ObjectType == EXTRIGHTS_GUID_MAPPING['WritePublicInformation']:
                         relations.append(build_relation(sid, 'WritePublicInformation', inherited=is_inherited, inheritance_hash=ace_hash))
 
+                # Certificate template flags that can be used to make a template vulnerable
+                if entrytype == 'certtemplate' and can_write_property(ace_object, EXTRIGHTS_GUID_MAPPING['PKIEnrollmentFlag']):
+                    relations.append(build_relation(sid, 'WritePKIEnrollmentFlag', '', inherited=is_inherited, inheritance_hash=ace_hash))
+                if entrytype == 'certtemplate' and can_write_property(ace_object, EXTRIGHTS_GUID_MAPPING['PKINameFlag']):
+                    relations.append(build_relation(sid, 'WritePKINameFlag', '', inherited=is_inherited, inheritance_hash=ace_hash))
+
             elif ace_object.acedata.mask.has_priv(ACCESS_MASK.ADS_RIGHT_DS_SELF):
                 # Self add - since 4.0
                 if entrytype == 'group' and ace_object.acedata.data.ObjectType in (EXTRIGHTS_GUID_MAPPING['WriteMember'],
@@ -306,8 +331,12 @@ def parse_binary_acl(entry, entrytype, acl, objecttype_guid_map, adminsdholder_h
             control_access = ace_object.acedata.mask.has_priv(ACCESS_MASK.ADS_RIGHT_DS_CONTROL_ACCESS)
             if control_access:
                 # All Extended
-                if entrytype in ['user', 'domain'] and not ace_object.acedata.has_flag(ACCESS_ALLOWED_OBJECT_ACE.ACE_OBJECT_TYPE_PRESENT):
+                if entrytype in ['user', 'domain', 'certtemplate'] and not ace_object.acedata.has_flag(ACCESS_ALLOWED_OBJECT_ACE.ACE_OBJECT_TYPE_PRESENT):
                     relations.append(build_relation(sid, 'AllExtendedRights', '', inherited=is_inherited, inheritance_hash=ace_hash))
+                # Enroll is only reported for the explicit extended right, the generic one results in AllExtendedRights
+                if entrytype in ['certtemplate', 'enterpriseca'] and ace_object.acedata.has_flag(ACCESS_ALLOWED_OBJECT_ACE.ACE_OBJECT_TYPE_PRESENT) \
+                    and ace_object.acedata.data.ObjectType == EXTRIGHTS_GUID_MAPPING['Enroll']:
+                    relations.append(build_relation(sid, 'Enroll', '', inherited=is_inherited, inheritance_hash=ace_hash))
                 # Also report all extended if no laps
                 if entrytype == 'computer' and not ace_object.acedata.has_flag(ACCESS_ALLOWED_OBJECT_ACE.ACE_OBJECT_TYPE_PRESENT):
                     relations.append(build_relation(sid, 'AllExtendedRights', '', inherited=is_inherited, inheritance_hash=ace_hash))
@@ -319,6 +348,9 @@ def parse_binary_acl(entry, entrytype, acl, objecttype_guid_map, adminsdholder_h
                     relations.append(build_relation(sid, 'GetChangesInFilteredSet', '', inherited=is_inherited, inheritance_hash=ace_hash))
                 if entrytype in ['user', 'computer'] and has_extended_right(ace_object, EXTRIGHTS_GUID_MAPPING['UserForceChangePassword']):
                     relations.append(build_relation(sid, 'ForceChangePassword', '', inherited=is_inherited, inheritance_hash=ace_hash))
+
+            if entrytype == 'enterpriseca':
+                add_ca_rights(relations, sid, mask, is_inherited, ace_hash)
 
         if ace_object.ace.AceType == 0x00:
             is_inherited = ace_object.has_flag(ACE.INHERITED_ACE)
@@ -335,14 +367,15 @@ def parse_binary_acl(entry, entrytype, acl, objecttype_guid_map, adminsdholder_h
 
             if mask.has_priv(ACCESS_MASK.ADS_RIGHT_DS_WRITE_PROP):
                 # Genericwrite is only for properties, don't skip after
-                if entrytype in ['user', 'group', 'computer', 'gpo', 'organizational-unit', 'domain']:
+                if entrytype in ['user', 'group', 'computer', 'gpo', 'organizational-unit', 'domain',
+                                 'aiaca', 'rootca', 'enterpriseca', 'ntauthstore', 'certtemplate', 'issuancepolicy']:
                     relations.append(build_relation(sid, 'GenericWrite', inherited=is_inherited, inheritance_hash=ace_hash))
 
             if mask.has_priv(ACCESS_MASK.WRITE_OWNER):
                 relations.append(build_relation(sid, 'WriteOwner', inherited=is_inherited, inheritance_hash=ace_hash))
 
-            # For users and domain, check extended rights
-            if entrytype in ['user', 'domain'] and mask.has_priv(ACCESS_MASK.ADS_RIGHT_DS_CONTROL_ACCESS):
+            # For users, domain and certificate templates, check extended rights
+            if entrytype in ['user', 'domain', 'certtemplate'] and mask.has_priv(ACCESS_MASK.ADS_RIGHT_DS_CONTROL_ACCESS):
                 relations.append(build_relation(sid, 'AllExtendedRights', '', inherited=is_inherited, inheritance_hash=ace_hash))
 
             # Also report all extended if no laps
@@ -358,6 +391,9 @@ def parse_binary_acl(entry, entrytype, acl, objecttype_guid_map, adminsdholder_h
                 sid != "S-1-5-32-544" and not sid.endswith('-512') and not sid.endswith('-519'):
                 if entrytype == 'group':
                     relations.append(build_relation(sid, 'AddSelf', '', inherited=is_inherited, inheritance_hash=ace_hash))
+
+            if entrytype == 'enterpriseca':
+                add_ca_rights(relations, sid, mask, is_inherited, ace_hash)
 
     # pprint.pprint(entry)
         # pprint.pprint(relations)
@@ -375,6 +411,17 @@ def parse_allowed_principals(acl, relation):
     return [build_relation(str(ace_object.acedata.sid), relation, inherited=ace_object.has_flag(ACE.INHERITED_ACE),
                            inheritance_hash=None)
             for ace_object in sd.dacl.aces if ace_object.ace.AceType in (0x00, 0x05)]
+
+def add_ca_rights(relations, sid, mask, inherited, inheritance_hash):
+    '''
+    Add the rights on the CA itself, which are stored in the access mask of ACEs on Enterprise CA objects
+    '''
+    if mask.mask & CA_RIGHT_MANAGE_CA:
+        relations.append(build_relation(sid, 'ManageCA', '', inherited=inherited, inheritance_hash=inheritance_hash))
+    if mask.mask & CA_RIGHT_MANAGE_CERTIFICATES:
+        relations.append(build_relation(sid, 'ManageCertificates', '', inherited=inherited, inheritance_hash=inheritance_hash))
+    if mask.mask & CA_RIGHT_ENROLL:
+        relations.append(build_relation(sid, 'Enroll', '', inherited=inherited, inheritance_hash=inheritance_hash))
 
 def can_write_property(ace_object, binproperty):
     '''
@@ -418,7 +465,7 @@ def ace_applies(ace_guid, object_class, objecttype_guid_map):
     Note that this function assumes you already verified that InheritedObjectType is set (via the flag).
     If this is not set, the ACE applies to all object types.
     '''
-    if ace_guid == objecttype_guid_map[object_class]:
+    if ace_guid == objecttype_guid_map.get(object_class, ADCS_OBJECT_TYPE_GUIDS.get(object_class)):
         return True
     # If none of these match, the ACE does not apply to this object
     return False
