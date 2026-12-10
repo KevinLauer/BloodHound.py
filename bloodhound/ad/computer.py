@@ -33,8 +33,7 @@ from ldap3.protocol.rfc4511 import BindRequest, Version, AuthenticationChoice, S
 from impacket.dcerpc.v5 import transport, samr, srvs, lsat, lsad, nrpc, wkst, scmr, tsch, rrp
 from impacket.dcerpc.v5.rpcrt import DCERPCException, RPC_C_AUTHN_LEVEL_PKT_INTEGRITY
 from impacket.dcerpc.v5.ndr import NULL
-from impacket.dcerpc.v5.dtypes import RPC_SID, MAXIMUM_ALLOWED
-from impacket.nmb import NetBIOSTimeout, NetBIOSError
+from impacket.dcerpc.v5.dtypes import MAXIMUM_ALLOWED
 from impacket.ntlm import getNTLMSSPType1, getNTLMSSPType3
 from bloodhound.ad.utils import ADUtils, AceResolver
 from bloodhound.enumeration.acls import parse_binary_acl, parse_allowed_principals, get_owner_rights_properties
@@ -45,7 +44,7 @@ from impacket.smb import SMB
 from impacket.smbconnection import SessionError
 from impacket import smb
 from impacket.smb3structs import SMB2_DIALECT_21, SMB2_NEGOTIATE_SIGNING_REQUIRED
-from impacket.nt_errors import STATUS_ACCESS_DENIED, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_NO_MORE_ENTRIES, STATUS_SOME_NOT_MAPPED
+from impacket.nt_errors import STATUS_ACCESS_DENIED, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_NO_MORE_ENTRIES, STATUS_SOME_NOT_MAPPED, STATUS_MORE_ENTRIES
 # Try to import exceptions here, if this does not succeed, then impacket version is too old
 try:
     HostnameValidationExceptions = (SMB3.HostnameValidationException, SMB.HostnameValidationException)
@@ -67,10 +66,6 @@ class ADComputer(object):
         self.samname = samname
         self.rpc = None
         self.dce = None
-        self.admins = []
-        self.dcom = []
-        self.rdp = []
-        self.psremote = []
         self.trusts = []
         self.services = []
         self.sessions = []
@@ -95,8 +90,6 @@ class ADComputer(object):
             self.hostname = '%s.%s' % (samname[:-1].upper(), self.ad.domain.upper())
         else:
             self.hostname = hostname
-        # Group RID to name mapping
-        self.groupmapping = {}
         # Domain controller information
         self.dcregistry = {
             'CertificateMappingMethods': None,
@@ -109,6 +102,7 @@ class ADComputer(object):
         self.smb_info = None
         self.webclient_running = None
         self.user_rights = []
+        self.local_groups = []
 
     def get_bloodhound_data(self, entry, collect, skip_acl=False):
         uac = ADUtils.get_user_account_control(entry)
@@ -151,7 +145,7 @@ class ADComputer(object):
             #     'Results': self.dcom
             # },
             # New groups format, filed in below
-            'LocalGroups': [],
+            'LocalGroups': self.local_groups,
             'UserRights': self.user_rights,
             'AllowedToDelegate': [],
             'Sessions': {
@@ -293,31 +287,6 @@ class ADComputer(object):
                 principal = self.ad.get_dn_from_cache_or_ldap(service_account)
                 if principal:
                     data['DumpSMSAPassword'].append(principal)
-
-        # new local groups logic
-        lgroups = {
-            'localadmin': (544, self.admins),
-            'psremote': (580, self.psremote),
-            'rdp': (555, self.rdp),
-            'dcom': (562, self.dcom),
-        }
-        for collection, cdata in lgroups.items():
-            rid, results = cdata
-            if not (collection in collect and not self.permanentfailure):
-                # Skip groups we didn't collect
-                continue
-            if self.primarygroup.endswith('-516'):
-                # We ignore this on domain controllers for now
-                continue
-            obj = {
-                "ObjectIdentifier": "{0}-{1}".format(self.objectsid, rid),
-                "Name": "{0}@{1}".format(self.groupmapping.get(rid, 'UNKNOWN'), self.hostname.upper()),
-                'Results': results,
-                "LocalNames": [], # not sure what this does
-                "Collected": True,
-                "FailureReason": None # not in use at the moment in bhpy
-            }
-            data['LocalGroups'].append(obj)
 
         # Run ACL collection if this was not already done centrally
         if 'acl' in collect and not skip_acl:
@@ -1045,164 +1014,86 @@ class ADComputer(object):
     """
     This magic is mostly borrowed from impacket/examples/netview.py
     """
-    def rpc_get_group_members(self, group_rid, resultlist):
-        binding = r'ncacn_np:%s[\PIPE\samr]' % self.addr
-        unresolved = []
-        dce = self.dce_rpc_connect(binding, samr.MSRPC_UUID_SAMR)
 
+    def rpc_get_local_groups(self, is_dc):
+        """
+        Enumerate all local groups and their members with SAMR, like SharpHound.
+        On DCs only the builtin groups are collected, which are domain groups.
+        """
+        dce = self.dce_rpc_connect(r'ncacn_np:%s[\PIPE\samr]' % self.addr, samr.MSRPC_UUID_SAMR)
         if dce is None:
             return
-
         try:
-            resp = samr.hSamrConnect(dce)
-            serverHandle = resp['ServerHandle']
-            # Attempt to get the SID from this computer to filter local accounts later
-            if not self.sid:
-                try:
-                    resp = samr.hSamrLookupDomainInSamServer(dce, serverHandle, self.samname[:-1])
-                    self.sid = resp['DomainId'].formatCanonical()
-                # This doesn't always work (for example on DCs)
-                except DCERPCException as e:
-                    # Make it a string which is guaranteed not to match a SID
-                    self.sid = 'UNKNOWN'
-
-
-            # Enumerate the domains known to this computer
-            resp = samr.hSamrEnumerateDomainsInSamServer(dce, serverHandle)
-            domains = resp['Buffer']['Buffer']
-
-            # Query the builtin domain (derived from this SID)
-            sid = RPC_SID()
-            sid.fromCanonical('S-1-5-32')
-
-            logging.debug('Opening domain handle')
-            # Open a handle to this domain
-            resp = samr.hSamrOpenDomain(dce,
-                                        serverHandle=serverHandle,
-                                        desiredAccess=samr.DOMAIN_LOOKUP | MAXIMUM_ALLOWED,
-                                        domainId=sid)
-            domainHandle = resp['DomainHandle']
-            try:
-                resp = samr.hSamrOpenAlias(dce,
-                                           domainHandle,
-                                           desiredAccess=samr.ALIAS_LIST_MEMBERS | MAXIMUM_ALLOWED,
-                                           aliasId=group_rid)
-            except samr.DCERPCSessionError as error:
-                # Group does not exist
-                if 'STATUS_NO_SUCH_ALIAS' in str(error):
-                    logging.debug('No group with RID %d exists', group_rid)
-                    return
-
-            aliashandle = resp['AliasHandle']
-            resp = samr.hSamrQueryInformationAlias(dce, aliasHandle=aliashandle)
-
-            info = resp['Buffer']['General']
-            self.groupmapping[group_rid] = info['Name'].upper()
-
-            if info['MemberCount'] > 0:
-                # Only query if we have members
-                resp = samr.hSamrGetMembersInAlias(dce,
-                                                   aliasHandle=aliashandle)
-                for member in resp['Members']['Sids']:
-                    sid_string = member['SidPointer'].formatCanonical()
-
-                    logging.debug('Found %d SID: %s', group_rid, sid_string)
-                    if not sid_string.startswith(self.sid):
-                        # If the sid is known, we can add the admin value directly
-                        try:
-                            siddata = self.ad.sidcache.get(sid_string)
-                            if siddata is None:
-                                unresolved.append(sid_string)
-                            else:
-                                logging.debug('Sid is cached: %s', siddata['principal'])
-                                resultlist.append({'ObjectIdentifier': sid_string,
-                                                   'ObjectType': siddata['type'].capitalize()})
-                        except KeyError:
-                            # Append it to the list of unresolved SIDs
-                            unresolved.append(sid_string)
-                    else:
-                        logging.debug('Ignoring local group %s', sid_string)
-        except DCERPCException as e:
-            if 'rpc_s_access_denied' in str(e):
-                logging.debug('Access denied while enumerating groups on %s, likely a patched OS', self.hostname)
-            else:
-                raise
-        except Exception as e:
-            if 'connection reset' in str(e):
-                logging.debug('Connection was reset: %s', e)
-            else:
-                raise e
-
-        dce.disconnect()
-        return unresolved
-
-
-    def rpc_resolve_sids(self, sids, resultlist):
-        """
-        Resolve any remaining unknown SIDs for local accounts.
-        """
-        # If all sids were already cached, we can just return
-        if sids is None or len(sids) == 0:
-            return
-        binding = r'ncacn_np:%s[\PIPE\lsarpc]' % self.addr
-
-        dce = self.dce_rpc_connect(binding, lsat.MSRPC_UUID_LSAT)
-
-        if dce is None:
-            return
-
-        try:
-            resp = lsad.hLsarOpenPolicy2(dce, lsat.POLICY_LOOKUP_NAMES | MAXIMUM_ALLOWED)
-        except Exception as e:
-            if str(e).find('Broken pipe') >= 0:
-                return
-            else:
-                raise
-
-        policyHandle = resp['PolicyHandle']
-
-        # We could look up the SIDs all at once, but if not all SIDs are mapped, we don't know which
-        # ones were resolved and which not, making it impossible to map them in the cache.
-        # Therefor we use more SAMR calls at the start, but after a while most SIDs will be reliable
-        # in our cache and this function doesn't even need to get called anymore.
-        for sid_string in sids:
-            try:
-                resp = lsat.hLsarLookupSids(dce, policyHandle, [sid_string], lsat.LSAP_LOOKUP_LEVEL.enumItems.LsapLookupWksta)
-            except DCERPCException as e:
-                if str(e).find('STATUS_NONE_MAPPED') >= 0:
-                    logging.warning('SID %s lookup failed, return status: STATUS_NONE_MAPPED', sid_string)
-                    # Try next SID
+            server_handle = samr.hSamrConnect(dce)['ServerHandle']
+            domains = {}
+            for domain in samr.hSamrEnumerateDomainsInSamServer(dce, server_handle)['Buffer']['Buffer']:
+                domain_sid = samr.hSamrLookupDomainInSamServer(dce, server_handle, domain['Name'])['DomainId']
+                domains[domain['Name']] = samr.hSamrOpenDomain(dce, server_handle, domainId=domain_sid)['DomainHandle']
+                if domain['Name'].lower() != 'builtin':
+                    # The domain of the accounts of the computer itself
+                    self.sid = domain_sid.formatCanonical()
+                    machine_domain = domains[domain['Name']]
+            for name, domain_handle in domains.items():
+                if is_dc and name.lower() != 'builtin':
                     continue
-                elif str(e).find('STATUS_SOME_NOT_MAPPED') >= 0:
-                    # Not all could be resolved, work with the ones that could
-                    resp = e.get_packet()
-                else:
-                    raise
-            except NetBIOSTimeout as e:
-                logging.warning('Connection timed out while resolving sids')
-                continue
-
-            domains = []
-            for entry in resp['ReferencedDomains']['Domains']:
-                domains.append(entry['Name'])
-
-            for entry in resp['TranslatedNames']['Names']:
-                domain = domains[entry['DomainIndex']]
-                domain_entry = self.ad.get_domain_by_name(domain)
-                if domain_entry is not None:
-                    domain = ADUtils.ldap2domain(domain_entry['attributes']['distinguishedName'])
-                # TODO: what if it isn't? Should we fall back to LDAP?
-
-                if entry['Name'] != '':
-                    resolved_entry = ADUtils.resolve_sid_entry(entry, domain)
-                    logging.debug('Resolved SID to name: %s', resolved_entry['principal'])
-                    resultlist.append({'ObjectIdentifier': sid_string,
-                                       'ObjectType': resolved_entry['type'].capitalize()})
-                    # Add it to our cache
-                    self.ad.sidcache.put(sid_string, resolved_entry)
-                else:
-                    logging.warning('Resolved name is empty [%s]', entry)
-        try:
+                enumeration_context = 0
+                while True:
+                    try:
+                        resp = samr.hSamrEnumerateAliasesInDomain(dce, domain_handle, enumerationContext=enumeration_context)
+                    except samr.DCERPCSessionError as e:
+                        if e.get_error_code() != STATUS_MORE_ENTRIES:
+                            raise
+                        resp = e.get_packet()
+                    for alias in resp['Buffer']['Buffer']:
+                        self.local_groups.append(self.rpc_get_local_group(dce, domain_handle, machine_domain, alias, is_dc))
+                    if resp['ErrorCode'] != STATUS_MORE_ENTRIES:
+                        break
+                    enumeration_context = resp['EnumerationContext']
+        except DCERPCException as e:
+            logging.debug('Could not enumerate local groups on %s: %s', self.hostname, e)
+        finally:
             dce.disconnect()
-        except NetBIOSError:
-            pass
+
+    def rpc_get_local_group(self, dce, domain_handle, machine_domain, alias, is_dc):
+        """
+        Get the members of a single local group
+        """
+        rid = alias['RelativeId']
+        if is_dc:
+            # The builtin groups of a DC are the groups of the domain
+            group = {
+                'ObjectIdentifier': self.aceresolver.resolve_sid('S-1-5-32-%d' % rid)['ObjectIdentifier'],
+                'Name': 'IGNOREME',
+            }
+        else:
+            group = {
+                'ObjectIdentifier': '%s-%d' % (self.objectsid, rid),
+                'Name': ('%s@%s' % (alias['Name'], self.hostname)).upper(),
+            }
+        group.update({
+            'Results': [],
+            'LocalNames': [],
+            'Collected': False,
+            'FailureReason': None
+        })
+        try:
+            alias_handle = samr.hSamrOpenAlias(dce, domain_handle, aliasId=rid)['AliasHandle']
+            members = samr.hSamrGetMembersInAlias(dce, alias_handle)['Members']['Sids']
+            samr.hSamrCloseHandle(dce, alias_handle)
+            local_rids = []
+            for member in members:
+                sid = member['SidPointer'].formatCanonical()
+                if not is_dc and sid.startswith(self.sid + '-'):
+                    local_rids.append(int(sid.split('-')[-1]))
+                    continue
+                principal = self.get_local_principal(sid, is_dc)
+                if principal:
+                    group['Results'].append(principal)
+            if local_rids:
+                resp = samr.hSamrLookupIdsInDomain(dce, machine_domain, local_rids)
+                for rid, name, use in zip(local_rids, resp['Names']['Element'], resp['Use']['Element']):
+                    self.add_local_account(group['Results'], group['LocalNames'], rid, name['Data'], use['Data'])
+            group['Collected'] = True
+        except DCERPCException as e:
+            group['FailureReason'] = str(e)
+        return group

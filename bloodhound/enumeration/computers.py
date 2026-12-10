@@ -125,18 +125,8 @@ class ComputerEnumerator(MembershipEnumerator):
                     sessions = c.rpc_get_sessions()
                 else:
                     sessions = []
-                if 'localadmin' in self.collect:
-                    unresolved = c.rpc_get_group_members(544, c.admins)
-                    c.rpc_resolve_sids(unresolved, c.admins)
-                if 'rdp' in self.collect:
-                    unresolved = c.rpc_get_group_members(555, c.rdp)
-                    c.rpc_resolve_sids(unresolved, c.rdp)
-                if 'dcom' in self.collect:
-                    unresolved = c.rpc_get_group_members(562, c.dcom)
-                    c.rpc_resolve_sids(unresolved, c.dcom)
-                if 'psremote' in self.collect:
-                    unresolved = c.rpc_get_group_members(580, c.psremote)
-                    c.rpc_resolve_sids(unresolved, c.psremote)
+                if any(method in self.collect for method in ['localadmin', 'rdp', 'dcom', 'psremote']):
+                    c.rpc_get_local_groups(ADUtils.is_dc(entry))
                 if 'loggedon' in self.collect:
                     loggedon = c.rpc_get_loggedon()
                     registry_sessions = c.rpc_get_registry_sessions()
