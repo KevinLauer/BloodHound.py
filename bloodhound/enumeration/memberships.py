@@ -146,9 +146,6 @@ class MembershipEnumerator(object):
         # This loops over a generator, results are fetched from LDAP on the go
         for entry in entries:
             resolved_entry = ADUtils.resolve_ad_entry(entry)
-            # Skip trust objects
-            if resolved_entry['type'] == 'trustaccount':
-                continue
             user = {
                 "AllowedToDelegate": [],
                 "ObjectIdentifier": ADUtils.get_entry_property(entry, 'objectSid'),

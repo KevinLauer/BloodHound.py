@@ -22,6 +22,7 @@
 #
 ####################
 import logging
+import itertools
 import traceback
 import codecs
 import json
@@ -35,6 +36,24 @@ from ldap3.core.exceptions import LDAPKeyError, LDAPAttributeError, LDAPCursorEr
 from ldap3.protocol.microsoft import security_descriptor_control
 from bloodhound.ad.utils import ADUtils, DNSCache, SidCache, SamCache, CollectionException
 from bloodhound.ad.computer import ADComputer
+from bloodhound.ad.queries import (
+    BUILTIN_DOMAINS_FILTER,
+    CHILD_ATTRIBUTES,
+    COMPUTER_BASE_ATTRIBUTES,
+    CONTAINER_BASE_ATTRIBUTES,
+    CONTAINER_CHILD_FILTER,
+    CONTAINERS_FILTER,
+    GPO_BASE_ATTRIBUTES,
+    GPOS_FILTER,
+    GROUP_BASE_ATTRIBUTES,
+    GROUPS_FILTER,
+    OBJECT_PROPERTIES,
+    OU_BASE_ATTRIBUTES,
+    OUS_FILTER,
+    USER_BASE_ATTRIBUTES,
+    USERS_FILTER,
+    merge_attributes,
+)
 from bloodhound.enumeration.objectresolver import ObjectResolver
 
 """
@@ -424,66 +443,69 @@ class ADDC(ADComputer):
         return dncache, sidcache
 
     def get_groups(self, include_properties=False, acl=False):
-        properties = ['distinguishedName', 'samaccountname', 'samaccounttype', 'objectsid', 'member']
+        properties = list(GROUP_BASE_ATTRIBUTES)
         if include_properties:
-            properties += ['adminCount', 'description', 'whencreated']
+            properties = merge_attributes(properties, OBJECT_PROPERTIES)
         if acl:
             properties += ['nTSecurityDescriptor']
-        entries = self.search('(objectClass=group)',
+        entries = self.search(GROUPS_FILTER,
                               properties,
                               generator=True,
                               query_sd=acl)
         return entries
 
     def get_gpos(self, include_properties=False, acl=False):
-        properties = ['distinguishedName', 'name', 'objectGUID', 'gPCFileSysPath', 'displayName']
+        properties = list(GPO_BASE_ATTRIBUTES)
         if include_properties:
-            properties += ['description', 'whencreated']
+            properties = merge_attributes(properties, OBJECT_PROPERTIES)
         if acl:
             properties += ['nTSecurityDescriptor']
-        entries = self.search('(objectCategory=groupPolicyContainer)',
+        entries = self.search(GPOS_FILTER,
                               properties,
                               generator=True,
                               query_sd=acl)
         return entries
 
     def get_ous(self, include_properties=False, acl=False):
-        properties = ['distinguishedName', 'name', 'objectGUID', 'gPLink', 'gPOptions']
+        properties = list(OU_BASE_ATTRIBUTES)
         if include_properties:
-            properties += ['description', 'whencreated']
+            properties = merge_attributes(properties, OBJECT_PROPERTIES)
         if acl:
             properties += ['nTSecurityDescriptor']
-        entries = self.search('(objectCategory=organizationalUnit)',
+        entries = self.search(OUS_FILTER,
                               properties,
                               generator=True,
                               query_sd=acl)
         return entries
 
     def get_containers(self, include_properties=False, acl=False, dn=''):
-        properties = ['distinguishedName', 'name', 'objectGUID', 'isCriticalSystemObject','objectClass', 'objectCategory']
+        properties = list(CONTAINER_BASE_ATTRIBUTES)
         if include_properties:
-            properties += ['description', 'whencreated']
+            properties = merge_attributes(properties, OBJECT_PROPERTIES)
         if acl:
             properties += ['nTSecurityDescriptor']
-        entries = self.search('(&(objectCategory=container)(objectClass=container))',
+        entries = self.search(CONTAINERS_FILTER,
                               properties,
                               generator=True,
                               query_sd=acl,
                               search_base=dn)
-        return entries
+        if dn:
+            return entries
+        # CN=Builtin is a builtinDomain object rather than a container, but is also a container in BloodHound
+        builtin_entries = self.search(BUILTIN_DOMAINS_FILTER,
+                                      properties,
+                                      generator=True,
+                                      query_sd=acl)
+        return itertools.chain(entries, builtin_entries)
 
     def get_users(self, include_properties=False, acl=False):
 
-        properties = ['sAMAccountName', 'distinguishedName', 'sAMAccountType',
-                      'objectSid', 'primaryGroupID', 'isDeleted', 'objectClass']
+        properties = list(USER_BASE_ATTRIBUTES)
         if 'ms-DS-GroupMSAMembership'.lower() in self.objecttype_guid_map:
             properties.append('msDS-GroupMSAMembership')
 
         if include_properties:
-            properties += ['servicePrincipalName', 'userAccountControl', 'displayName',
-                           'lastLogon', 'lastLogonTimestamp', 'pwdLastSet', 'mail', 'title', 'homeDirectory',
-                           'description', 'userPassword', 'adminCount', 'msDS-AllowedToDelegateTo', 'sIDHistory',
-                           'whencreated', 'unicodepwd', 'scriptpath']
+            properties = merge_attributes(properties, OBJECT_PROPERTIES)
             if 'unixuserpassword' in self.objecttype_guid_map:
                 properties.append('unixuserpassword')
         if acl:
@@ -502,10 +524,11 @@ class ADDC(ADComputer):
             logging.debug('No support for SMSA, skipping in query')
             smsa_filter = ''
 
+        # Managed service accounts are computer accounts (sAMAccountType), add them explicitly
         if gmsa_filter or smsa_filter:
-            query = '(|(&(objectCategory=person)(objectClass=user)){}{})'.format(gmsa_filter, smsa_filter)
+            query = '(|{}{}{})'.format(USERS_FILTER, gmsa_filter, smsa_filter)
         else:
-            query = '(&(objectCategory=person)(objectClass=user))'
+            query = USERS_FILTER
         entries = self.search(query,
                               properties,
                               generator=True,
@@ -518,13 +541,9 @@ class ADDC(ADComputer):
         Get all computer objects. This purely gets them using LDAP. This function is used directly in case of DCOnly enum,
         or used to create a cache in case of computer enumeration later on.
         """
-        properties = ['samaccountname', 'userAccountControl', 'distinguishedname',
-                      'dnshostname', 'samaccounttype', 'objectSid', 'primaryGroupID',
-                      'isDeleted']
+        properties = list(COMPUTER_BASE_ATTRIBUTES)
         if include_properties:
-            properties += ['servicePrincipalName', 'msDS-AllowedToDelegateTo', 'sIDHistory', 'whencreated',
-                           'lastLogon', 'lastLogonTimestamp', 'pwdLastSet', 'operatingSystem', 'description',
-                           'operatingSystemServicePack', 'operatingSystemVersion']
+            properties = merge_attributes(properties, OBJECT_PROPERTIES)
             # Difference between guid map which maps the lowercase schema object name and the property name itself
             if 'ms-DS-Allowed-To-Act-On-Behalf-Of-Other-Identity'.lower() in self.objecttype_guid_map:
                 properties.append('msDS-AllowedToActOnBehalfOfOtherIdentity')
@@ -603,8 +622,8 @@ class ADDC(ADComputer):
         return entries
 
     def get_childobjects(self, dn, use_resolver=True):
-        entries = self.search('(|(objectClass=container)(objectClass=organizationalUnit)(sAMAccountType=805306369)(objectClass=group)(&(objectCategory=person)(objectClass=user)))',
-                              attributes=['objectSid', 'objectClass', 'objectGUID', 'distinguishedName', 'sAMAccountName', 'sAMAccountType'],
+        entries = self.search(CONTAINER_CHILD_FILTER,
+                              attributes=list(CHILD_ATTRIBUTES),
                               search_base=dn,
                               search_scope=LEVEL,
                               use_resolver=use_resolver)

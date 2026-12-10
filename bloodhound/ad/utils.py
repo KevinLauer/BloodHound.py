@@ -302,7 +302,7 @@ class ADUtils(object):
                 object_class = ADUtils.get_entry_property(entry, 'objectClass', [])
                 if 'organizationalUnit' in object_class:
                     resolved['type'] = 'OU'
-                elif 'container' in object_class:
+                elif 'container' in object_class or 'builtinDomain' in object_class:
                     resolved['type'] = 'Container'
                 else:
                     resolved['type'] = 'Base'
@@ -322,7 +322,8 @@ class ADUtils(object):
                 short_name = account.rstrip('$')
                 resolved['principal'] = ('%s.%s' % (short_name, domain)).upper()
             elif accountType in [805306370]:
-                resolved['type'] = 'trustaccount'
+                # Interdomain trust accounts are collected as users
+                resolved['type'] = 'User'
             else:
                 resolved['type'] = 'Domain'
 
