@@ -126,6 +126,36 @@ class MembershipEnumerator(object):
         if 'msDS-ManagedServiceAccount' in object_class:
             props['msa'] = True
 
+    def get_spn_targets(self, spns):
+        """
+        Get the MSSQL servers that a user is the service account of. Like SharpHound, this
+        is reported as admin access to the SQL server.
+        """
+        targets = []
+        for spn in spns:
+            if not spn.lower().startswith('mssqlsvc/'):
+                continue
+            host, _, port = spn.split('/', 1)[1].partition(':')
+            try:
+                sid = self.addomain.computersidcache.get(host.lower())
+            except KeyError:
+                sid = None
+                # Look up the computer account in the domain of the host
+                for entry in self.addomain.objectresolver.resolve_samname(host.split('.')[0] + '$') or []:
+                    if ADUtils.ldap2domain(ADUtils.get_entry_property(entry, 'distinguishedName')).lower() == host.split('.', 1)[-1].lower():
+                        sid = ADUtils.get_entry_property(entry, 'objectSid')
+                        self.addomain.computersidcache.put(host.lower(), sid)
+            if not sid:
+                logging.debug('Could not resolve SQL server %s', host)
+                continue
+            targets.append({
+                'ComputerSID': sid,
+                # Named instances use the default port in the SPN
+                'Port': int(port) if port.isdigit() else 1433,
+                'Service': 'SQLAdmin'
+            })
+        return targets
+
     def enumerate_users(self, timestamp="", fileNamePrefix=""):
         if (fileNamePrefix != None):
             filename = fileNamePrefix + "_" + timestamp + 'users.json'
@@ -215,6 +245,9 @@ class MembershipEnumerator(object):
                 if len(user['Properties']['sidhistory']) > 0:
                     for historysid in user['Properties']['sidhistory']:
                         user['HasSIDHistory'].append(self.aceresolver.resolve_sid(historysid))
+
+            if 'spntargets' in self.collect:
+                user['SPNTargets'] = self.get_spn_targets(ADUtils.get_entry_property(entry, 'servicePrincipalName', []))
 
             # If this is a GMSA, process it's ACL. We don't bother with threads/processes here
             # since these accounts shouldn't be that common and neither should they have very complex

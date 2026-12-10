@@ -70,7 +70,7 @@ OBJECT_PROPERTIES = [
 
 USER_BASE_ATTRIBUTES = [
     'sAMAccountName', 'distinguishedName', 'sAMAccountType', 'objectSid',
-    'primaryGroupID', 'isDeleted', 'objectClass', 'objectGUID', 'name',
+    'primaryGroupID', 'isDeleted', 'objectClass', 'objectGUID', 'name', 'servicePrincipalName',
 ]
 GROUP_BASE_ATTRIBUTES = [
     'distinguishedName', 'sAMAccountName', 'sAMAccountType', 'objectSid',

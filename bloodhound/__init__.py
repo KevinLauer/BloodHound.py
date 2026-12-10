@@ -82,7 +82,7 @@ class BloodHound(object):
         else:
             gpo_processor = None
 
-        if 'group' in collect or 'objectprops' in collect or 'acl' in collect:
+        if 'group' in collect or 'objectprops' in collect or 'acl' in collect or 'spntargets' in collect:
             # Fetch domains for later, computers if needed
             self.pdc.prefetch_info('objectprops' in collect, 'acl' in collect, cache_computers=do_computer_enum)
             # Initialize enumerator
@@ -128,13 +128,13 @@ def resolve_collection_methods(methods, stealth=False):
     """
     valid_methods = ['group', 'localadmin', 'session', 'trusts', 'loggedon', 'objectprops', 'experimental', 'acl',
                      'dcom', 'rdp', 'psremote', 'container', 'certservices', 'site', 'gpolocalgroup', 'dcregistry',
-                     'ldapservices', 'ntlmregistry', 'smbinfo', 'webclientservice', 'userrights', 'caregistry']
+                     'ldapservices', 'ntlmregistry', 'smbinfo', 'webclientservice', 'userrights', 'caregistry', 'spntargets']
     method_groups = {
         'default': ['group', 'localadmin', 'session', 'trusts'],
         # Similar to SharpHound, All is not really all, it excludes loggedon
         'all': ['group', 'localadmin', 'session', 'trusts', 'objectprops', 'acl', 'dcom', 'rdp', 'psremote', 'container',
                 'certservices', 'site', 'gpolocalgroup', 'dcregistry', 'ldapservices', 'ntlmregistry', 'smbinfo',
-                'webclientservice', 'userrights', 'caregistry'],
+                'webclientservice', 'userrights', 'caregistry', 'spntargets'],
         # DC only, does not collect to computers
         'dconly': ['group', 'trusts', 'objectprops', 'acl', 'container', 'certservices', 'site', 'gpolocalgroup'],
         # Only the methods that connect to computers
@@ -186,7 +186,7 @@ def main():
                              'Trusts, Default (all previous), DCOnly (no computer connections), DCOM, RDP,'
                              'PSRemote, LoggedOn, Container, ObjectProps, ACL, CertServices, Site, GPOLocalGroup, '
                              'DCRegistry, LdapServices, NTLMRegistry, SmbInfo, WebClientService, '
-                             'UserRights, CARegistry, ComputerOnly (only methods that connect to computers), '
+                             'UserRights, CARegistry, SPNTargets, ComputerOnly (only methods that connect to computers), '
                              'LocalGroup (LocalAdmin, RDP, DCOM and PSRemote), None, All (all except LoggedOn). '
                              'You can specify more than one by separating them with a comma. (default: Default)')
     parser.add_argument('--stealth',
