@@ -26,14 +26,20 @@ import logging
 import traceback
 import time
 import re
+import ssl
+from binascii import unhexlify
+from ldap3 import Server, Connection, Tls, NONE
+from ldap3.protocol.rfc4511 import BindRequest, Version, AuthenticationChoice, SicilyNegotiate, SicilyResponse
 from impacket.dcerpc.v5 import transport, samr, srvs, lsat, lsad, nrpc, wkst, scmr, tsch, rrp
 from impacket.dcerpc.v5.rpcrt import DCERPCException, RPC_C_AUTHN_LEVEL_PKT_INTEGRITY
 from impacket.dcerpc.v5.ndr import NULL
 from impacket.dcerpc.v5.dtypes import RPC_SID, MAXIMUM_ALLOWED
 from impacket.nmb import NetBIOSTimeout, NetBIOSError
+from impacket.ntlm import getNTLMSSPType1, getNTLMSSPType3
 from bloodhound.ad.utils import ADUtils, AceResolver
 from bloodhound.enumeration.acls import parse_binary_acl, parse_allowed_principals, get_owner_rights_properties
 from bloodhound.ad.structures import LDAP_SID
+from bloodhound.ad.registry import RegistrySession
 from impacket.smb3 import SMB3
 from impacket.smb import SMB
 from impacket.smbconnection import SessionError
@@ -85,6 +91,13 @@ class ADComputer(object):
             self.hostname = hostname
         # Group RID to name mapping
         self.groupmapping = {}
+        # Domain controller information
+        self.dcregistry = {
+            'CertificateMappingMethods': None,
+            'StrongCertificateBindingEnforcement': None,
+            'VulnerableNetlogonSecurityDescriptor': None
+        }
+        self.ldap_services = {}
 
     def get_bloodhound_data(self, entry, collect, skip_acl=False):
         uac = ADUtils.get_user_account_control(entry)
@@ -148,10 +161,12 @@ class ADComputer(object):
             'Aces': [],
             'HasSIDHistory': [],
             'IsDeleted': ADUtils.get_entry_property(entry, 'isDeleted', default=False),
-            'Status': None
+            'Status': None,
+            'DCRegistryData': self.dcregistry,
         }
 
         props = data['Properties']
+        props.update(self.ldap_services)
         if 'container' in collect:
             data['ContainedBy'] = self.ad.get_parent_object(ADUtils.get_entry_property(entry, 'distinguishedName', ''))
         props['unconstraineddelegation'] = uac['unconstraineddelegation']
@@ -340,6 +355,88 @@ class ADComputer(object):
         # SMB does not support setting a connection timeout, so we catch this here.
         return ADUtils.tcp_ping(addr, 445)
 
+
+    def get_dc_registry_data(self):
+        """
+        Read the registry values on a DC that are relevant for certificate authentication and Netlogon
+        """
+        with RegistrySession(self) as registry:
+            return {
+                'CertificateMappingMethods': registry.read_value(r'SYSTEM\CurrentControlSet\Control\SecurityProviders\Schannel',
+                                                                 'CertificateMappingMethods', -1),
+                'StrongCertificateBindingEnforcement': registry.read_value(r'SYSTEM\CurrentControlSet\Services\Kdc',
+                                                                           'StrongCertificateBindingEnforcement', -1),
+                'VulnerableNetlogonSecurityDescriptor': registry.read_value(r'SYSTEM\CurrentControlSet\Services\Netlogon\Parameters',
+                                                                            'VulnerableChannelAllowList'),
+            }
+
+    def get_ldap_services(self):
+        """
+        Check which LDAP services are available on a DC, and whether LDAP signing and
+        LDAPS channel binding (EPA) are required
+        """
+        services = {
+            'ldapavailable': ADUtils.tcp_ping(self.addr, 389),
+            'ldapsavailable': ADUtils.tcp_ping(self.addr, 636),
+        }
+        if self.ad.auth.auth_method == 'kerberos':
+            # These checks need NTLM authentication
+            return services
+        if services['ldapavailable']:
+            # A bind without signing is refused if signing is required
+            result, message = self.ldap_ntlm_bind(389, False, b'')
+            if result == 0:
+                services['ldapsigning'] = False
+            elif result == 8:
+                # strongerAuthRequired
+                services['ldapsigning'] = True
+            else:
+                logging.debug('Could not determine LDAP signing on %s: %s', self.hostname, message)
+        if services['ldapsavailable']:
+            # A bind with invalid channel binding information is refused if channel binding is required
+            result, message = self.ldap_ntlm_bind(636, True, b'\x00' * 16)
+            if result == 0:
+                services['ldapsepa'] = False
+            elif message.startswith('80090346'):
+                # SEC_E_BAD_BINDINGS
+                services['ldapsepa'] = True
+            else:
+                logging.debug('Could not determine LDAPS channel binding on %s: %s', self.hostname, message)
+        return services
+
+    def ldap_ntlm_bind(self, port, use_ssl, channel_binding):
+        """
+        Perform an NTLM bind without signing and with the given channel binding value.
+        Returns the LDAP result code and diagnostic message.
+        """
+        auth = self.ad.auth
+        server = Server(self.addr, port=port, use_ssl=use_ssl, get_info=NONE, connect_timeout=5,
+                        tls=Tls(validate=ssl.CERT_NONE))
+        connection = Connection(server, receive_timeout=5)
+        try:
+            connection.open(read_server_info=False)
+            type1 = getNTLMSSPType1('', auth.userdomain, signingRequired=False)
+            result = self.ldap_sicily_bind(connection, 'sicilyNegotiate', SicilyNegotiate(type1.getData()))
+            if result['result'] != 0:
+                return result['result'], result['message']
+            lm_hash = unhexlify(auth.lm_hash) if auth.lm_hash else ''
+            nt_hash = unhexlify(auth.nt_hash) if auth.nt_hash else ''
+            type3, _ = getNTLMSSPType3(type1, result['server_creds'], auth.username, auth.password, auth.userdomain,
+                                       lm_hash, nt_hash, channel_binding_value=channel_binding, service='ldap')
+            result = self.ldap_sicily_bind(connection, 'sicilyResponse', SicilyResponse(type3.getData()))
+            return result['result'], result['message']
+        except Exception as e:
+            return None, str(e)
+        finally:
+            connection.unbind()
+
+    @staticmethod
+    def ldap_sicily_bind(connection, kind, value):
+        request = BindRequest()
+        request['version'] = Version(connection.version)
+        request['name'] = 'NTLM' if kind == 'sicilyNegotiate' else ''
+        request['authentication'] = AuthenticationChoice().setComponentByName(kind, value)
+        return connection.post_send_single_response(connection.send('bindRequest', request))[0]
 
     def dce_rpc_connect(self, binding, uuid, integrity=False):
         if self.permanentfailure:

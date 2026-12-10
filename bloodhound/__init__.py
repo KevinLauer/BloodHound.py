@@ -74,7 +74,8 @@ class BloodHound(object):
             self.ad.load_cachefile(cachefile)
 
         # Check early if we should enumerate computers as well
-        do_computer_enum = any(method in collect for method in ['localadmin', 'session', 'loggedon', 'experimental', 'rdp', 'dcom', 'psremote'])
+        do_computer_enum = any(method in collect for method in ['localadmin', 'session', 'loggedon', 'experimental', 'rdp', 'dcom', 'psremote',
+                                                                'dcregistry', 'ldapservices'])
         # Shared by the OU and domain enumeration, so GPOs are only read once
         if 'gpolocalgroup' in collect:
             gpo_processor = GPOLocalGroupProcessor(self.ad, self.pdc)
@@ -127,10 +128,11 @@ def resolve_collection_methods(methods):
     """
     valid_methods = ['group', 'localadmin', 'session', 'trusts', 'default', 'all', 'loggedon',
                      'objectprops', 'experimental', 'acl', 'dcom', 'rdp', 'psremote', 'dconly',
-                     'container', 'certservices', 'site', 'gpolocalgroup']
+                     'container', 'certservices', 'site', 'gpolocalgroup', 'dcregistry', 'ldapservices']
     default_methods = ['group', 'localadmin', 'session', 'trusts']
     # Similar to SharpHound, All is not really all, it excludes loggedon
-    all_methods = ['group', 'localadmin', 'session', 'trusts', 'objectprops', 'acl', 'dcom', 'rdp', 'psremote', 'container', 'certservices', 'site', 'gpolocalgroup']
+    all_methods = ['group', 'localadmin', 'session', 'trusts', 'objectprops', 'acl', 'dcom', 'rdp', 'psremote', 'container', 'certservices', 'site', 'gpolocalgroup',
+                   'dcregistry', 'ldapservices']
     # DC only, does not collect to computers
     dconly_methods = ['group', 'trusts', 'objectprops', 'acl', 'container', 'certservices', 'site', 'gpolocalgroup']
     if ',' in methods:
@@ -188,7 +190,8 @@ def main():
                         default='Default',
                         help='Which information to collect. Supported: Group, LocalAdmin, Session, '
                              'Trusts, Default (all previous), DCOnly (no computer connections), DCOM, RDP,'
-                             'PSRemote, LoggedOn, Container, ObjectProps, ACL, CertServices, Site, GPOLocalGroup, All (all except LoggedOn). '
+                             'PSRemote, LoggedOn, Container, ObjectProps, ACL, CertServices, Site, GPOLocalGroup, '
+                             'DCRegistry, LdapServices, All (all except LoggedOn). '
                              'You can specify more than one by separating them with a comma. (default: Default)')
     parser.add_argument('-d',
                         '--domain',

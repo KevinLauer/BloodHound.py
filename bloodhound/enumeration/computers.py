@@ -150,6 +150,17 @@ class ComputerEnumerator(MembershipEnumerator):
                     services = []
                     tasks = []
 
+                # A failure here should not prevent the other information from being written
+                try:
+                    if ADUtils.is_dc(entry):
+                        if 'dcregistry' in self.collect:
+                            c.dcregistry = c.get_dc_registry_data()
+                        if 'ldapservices' in self.collect:
+                            c.ldap_services = c.get_ldap_services()
+                except Exception as e:
+                    logging.warning('Could not collect host information from %s: %s', hostname, e)
+                    logging.debug(traceback.format_exc())
+
                 c.rpc_close()
                 # c.rpc_get_domain_trusts()
 
