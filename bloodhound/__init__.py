@@ -69,7 +69,7 @@ class BloodHound(object):
         self.ad.create_objectresolver(self.pdc)
 
 
-    def run(self, collect, num_workers=10, disable_pooling=False, timestamp="", computerfile="", cachefile=None, exclude_dcs=False, fileNamePrefix=""):
+    def run(self, collect, num_workers=10, disable_pooling=False, timestamp="", computerfile="", cachefile=None, exclude_dcs=False, fileNamePrefix="", throttle=0, jitter=0, status_interval=0):
         start_time = time.time()
         if cachefile:
             self.ad.load_cachefile(cachefile)
@@ -110,7 +110,7 @@ class BloodHound(object):
         if do_computer_enum:
             # If we don't have a GC server, don't use it for deconflictation
             have_gc = len(self.ad.gcs()) > 0
-            computer_enum = ComputerEnumerator(self.ad, self.pdc, collect, do_gc_lookup=have_gc, computerfile=computerfile, exclude_dcs=exclude_dcs)
+            computer_enum = ComputerEnumerator(self.ad, self.pdc, collect, do_gc_lookup=have_gc, computerfile=computerfile, exclude_dcs=exclude_dcs, throttle=throttle, jitter=jitter, status_interval=status_interval)
             computer_enum.enumerate_computers(self.ad.computers, num_workers=num_workers, timestamp=timestamp, fileNamePrefix=fileNamePrefix)
         if 'certservices' in collect or 'caregistry' in collect:
             adcs_enum = ADCSEnumerator(self.ad, self.pdc, collect)
@@ -260,6 +260,24 @@ def main():
                         type=int,
                         default=10,
                         help='Number of workers for computer enumeration (default: 10)')
+    coopts.add_argument('--throttle',
+                        metavar='MILLISECONDS',
+                        action='store',
+                        type=int,
+                        default=0,
+                        help='Delay in milliseconds after each computer per worker (default: 0)')
+    coopts.add_argument('--jitter',
+                        metavar='PERCENTAGE',
+                        action='store',
+                        type=int,
+                        default=0,
+                        help='Random percentage added to or subtracted from the throttle (default: 0)')
+    coopts.add_argument('--statusinterval',
+                        metavar='MILLISECONDS',
+                        action='store',
+                        type=int,
+                        default=0,
+                        help='Log the computer enumeration progress every interval in milliseconds (default: disabled)')
     coopts.add_argument('--exclude-dcs',
                         action='store_true',
                         help='Skip DCs during computer enumeration')
@@ -408,7 +426,10 @@ def main():
                    computerfile=args.computerfile,
                    cachefile=args.cachefile,
                    exclude_dcs=args.exclude_dcs,
-                   fileNamePrefix=args.outputprefix)
+                   fileNamePrefix=args.outputprefix,
+                   throttle=args.throttle,
+                   jitter=args.jitter,
+                   status_interval=args.statusinterval)
     #If args --zip is true, the compress output  
     if args.zip or args.zipfilename:
         if args.zipfilename:

@@ -24,6 +24,8 @@
 import queue
 import threading
 import logging
+import random
+import time
 import traceback
 import codecs
 from impacket.dcerpc.v5.rpcrt import DCERPCException
@@ -42,10 +44,12 @@ class ComputerEnumerator(MembershipEnumerator):
     This class extends the MembershipEnumerator class just to inherit the
     membership lookup functions which are also needed for computers.
     """
-    def __init__(self, addomain, addc, collect, do_gc_lookup=True, computerfile="", exclude_dcs=False):
+    def __init__(self, addomain, addc, collect, do_gc_lookup=True, computerfile="", exclude_dcs=False, throttle=0, jitter=0, status_interval=0):
         """
         Computer enumeration. Enumerates all computers in the given domain.
         Every domain enumerated will get its own instance of this class.
+        The throttle (delay after each computer) and status interval are in milliseconds,
+        the jitter is a percentage of the throttle.
         """
         self.addomain = addomain
         self.addc = addc
@@ -57,6 +61,12 @@ class ComputerEnumerator(MembershipEnumerator):
         self.collect = collect
         self.methods = methods_value(collect)
         self.exclude_dcs = exclude_dcs
+        self.throttle = throttle
+        self.jitter = jitter
+        self.status_interval = status_interval
+        self.status_lock = threading.Lock()
+        self.finished = 0
+        self.last_status = time.time()
         if computerfile:
             logging.info('Limiting enumeration to FQDNs in %s', computerfile)
             with codecs.open(computerfile, 'r', 'utf-8') as cfile:
@@ -298,4 +308,20 @@ class ComputerEnumerator(MembershipEnumerator):
             objectsid = entry['attributes']['objectSid']
             logging.info('Querying computer: %s', hostname)
             self.process_computer(hostname, samname, objectsid, entry, results_q)
+            if self.throttle:
+                jitter = self.throttle * self.jitter / 100.0
+                time.sleep(max(0, self.throttle + random.uniform(-jitter, jitter)) / 1000.0)
             process_queue.task_done()
+            if self.status_interval:
+                self.log_status(process_queue)
+
+    def log_status(self, process_queue):
+        """
+            Logs the progress of the computer enumeration if the status interval has passed.
+        """
+        with self.status_lock:
+            self.finished += 1
+            if (time.time() - self.last_status) * 1000 < self.status_interval:
+                return
+            self.last_status = time.time()
+            logging.info('Status: %d computers finished, %d remaining', self.finished, process_queue.unfinished_tasks)
