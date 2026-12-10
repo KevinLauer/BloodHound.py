@@ -32,7 +32,7 @@ from impacket.dcerpc.v5.ndr import NULL
 from impacket.dcerpc.v5.dtypes import RPC_SID, MAXIMUM_ALLOWED
 from impacket.nmb import NetBIOSTimeout, NetBIOSError
 from bloodhound.ad.utils import ADUtils, AceResolver
-from bloodhound.enumeration.acls import parse_binary_acl
+from bloodhound.enumeration.acls import parse_binary_acl, parse_allowed_principals
 from bloodhound.ad.structures import LDAP_SID
 from impacket.smb3 import SMB3
 from impacket.smb import SMB
@@ -254,18 +254,10 @@ class ADComputer(object):
                 props['allowedtodelegate'] = delegatehosts
 
             # Process resource-based constrained delegation
-            _, aces = parse_binary_acl(data,
-                                       'computer',
-                                       ADUtils.get_entry_property(entry,
-                                                                  'msDS-AllowedToActOnBehalfOfOtherIdentity',
-                                                                  raw=True),
-                                       self.addc.objecttype_guid_map)
-            outdata = self.aceresolver.resolve_aces(aces)
-            for delegated in outdata:
-                if delegated['RightName'] == 'Owner':
-                    continue
-                if delegated['RightName'] == 'GenericAll':
-                    data['AllowedToAct'].append({'ObjectIdentifier': delegated['PrincipalSID'], 'ObjectType': delegated['PrincipalType']})
+            aces = parse_allowed_principals(ADUtils.get_entry_property(entry, 'msDS-AllowedToActOnBehalfOfOtherIdentity', raw=True),
+                                            'AllowedToAct')
+            for delegated in self.aceresolver.resolve_aces(aces):
+                data['AllowedToAct'].append({'ObjectIdentifier': delegated['PrincipalSID'], 'ObjectType': delegated['PrincipalType']})
 
             # Standalone managed service accounts installed on this computer, which can read their password
             for service_account in ADUtils.get_entry_property(entry, 'msDS-HostServiceAccount', []):

@@ -133,7 +133,7 @@ class ObjectResolver(object):
                                        search_filter='(objectSid=%s)' % sid,
                                        use_gc=use_gc,
                                        use_resolver=True,
-                                       attributes=['sAMAccountName', 'distinguishedName', 'sAMAccountType', 'name'])
+                                       attributes=['sAMAccountName', 'distinguishedName', 'sAMAccountType', 'name', 'objectClass'])
             for entry in entries:
                 return entry
 

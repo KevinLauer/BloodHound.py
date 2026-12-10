@@ -28,7 +28,7 @@ import threading
 from bloodhound.ad.utils import ADUtils, AceResolver
 from bloodhound.ad.computer import ADComputer
 from bloodhound.ad.structures import LDAP_SID
-from bloodhound.enumeration.acls import AclEnumerator, parse_binary_acl
+from bloodhound.enumeration.acls import AclEnumerator, parse_binary_acl, parse_allowed_principals
 from bloodhound.enumeration.outputworker import OutputWorker
 from bloodhound.enumeration.metadata import methods_value
 
@@ -742,13 +742,8 @@ class MembershipEnumerator(object):
         """
         Parse GMSA DACL which states which users can read the password
         """
-        _, aces = parse_binary_acl(user, 'user', ADUtils.get_entry_property(entry, 'msDS-GroupMSAMembership', raw=True), self.addc.objecttype_guid_map)
-        processed_aces = self.aceresolver.resolve_aces(aces)
-        for ace in processed_aces:
-            if ace['RightName'] == 'Owner':
-                continue
-            ace['RightName'] = 'ReadGMSAPassword'
-            user['Aces'].append(ace)
+        aces = parse_allowed_principals(ADUtils.get_entry_property(entry, 'msDS-GroupMSAMembership', raw=True), 'ReadGMSAPassword')
+        user['Aces'] += self.aceresolver.resolve_aces(aces)
 
     def process_acldata(self, result):
         """
