@@ -44,7 +44,8 @@ from impacket.smb3 import SMB3
 from impacket.smb import SMB
 from impacket.smbconnection import SessionError
 from impacket import smb
-from impacket.smb3structs import SMB2_DIALECT_21
+from impacket.smb3structs import SMB2_DIALECT_21, SMB2_NEGOTIATE_SIGNING_REQUIRED
+from impacket.nt_errors import STATUS_ACCESS_DENIED, STATUS_OBJECT_NAME_NOT_FOUND
 # Try to import exceptions here, if this does not succeed, then impacket version is too old
 try:
     HostnameValidationExceptions = (SMB3.HostnameValidationException, SMB.HostnameValidationException)
@@ -98,6 +99,10 @@ class ADComputer(object):
             'VulnerableNetlogonSecurityDescriptor': None
         }
         self.ldap_services = {}
+        # Host information, collected with the NTLMRegistry, SmbInfo and WebClientService methods
+        self.ntlm_registry = None
+        self.smb_info = None
+        self.webclient_running = None
 
     def get_bloodhound_data(self, entry, collect, skip_acl=False):
         uac = ADUtils.get_user_account_control(entry)
@@ -163,6 +168,9 @@ class ADComputer(object):
             'IsDeleted': ADUtils.get_entry_property(entry, 'isDeleted', default=False),
             'Status': None,
             'DCRegistryData': self.dcregistry,
+            'NTLMRegistryData': self.ntlm_registry,
+            'SmbInfo': self.smb_info,
+            'IsWebClientRunning': self.webclient_running,
         }
 
         props = data['Properties']
@@ -369,6 +377,81 @@ class ADComputer(object):
                 'VulnerableNetlogonSecurityDescriptor': registry.read_value(r'SYSTEM\CurrentControlSet\Services\Netlogon\Parameters',
                                                                             'VulnerableChannelAllowList'),
             }
+
+    def get_ntlm_registry_data(self):
+        """
+        Read the registry values that configure NTLM and SMB signing
+        """
+        values = {
+            'RestrictSendingNtlmTraffic': (r'SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0', 'RestrictSendingNTLMTraffic'),
+            'RestrictReceivingNtlmTraffic': (r'SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0', 'RestrictReceivingNTLMTraffic'),
+            'NtlmMinServerSec': (r'SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0', 'NtlmMinServerSec'),
+            'NtlmMinClientSec': (r'SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0', 'NtlmMinClientSec'),
+            'LmCompatibilityLevel': (r'SYSTEM\CurrentControlSet\Control\Lsa', 'LMCompatibilityLevel'),
+            'UseMachineId': (r'SYSTEM\CurrentControlSet\Control\Lsa', 'UseMachineId'),
+            'RequireSecuritySignature': (r'SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters', 'RequireSecuritySignature'),
+            'EnableSecuritySignature': (r'SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters', 'EnableSecuritySignature'),
+            'ClientAllowedNTLMServers': (r'SYSTEM\CurrentControlSet\Control\Lsa\MSV1_0', 'ClientAllowedNTLMServers'),
+        }
+        data = {'Result': {}, 'Collected': True, 'FailureReason': None}
+        with RegistrySession(self) as registry:
+            for name, (subkey, value_name) in values.items():
+                result = registry.read_value(subkey, value_name)
+                data['Result'][name] = result['Value']
+                if not result['Collected']:
+                    data['Collected'] = False
+                    data['FailureReason'] = result['FailureReason']
+        # This is a REG_MULTI_SZ value, which is a list of strings
+        if data['Result']['ClientAllowedNTLMServers'] is not None:
+            data['Result']['ClientAllowedNTLMServers'] = data['Result']['ClientAllowedNTLMServers'].split('\x00')
+        return data
+
+    def smb_connect(self):
+        """
+        Make sure there is an SMB connection, which is set up when connecting to an RPC pipe
+        """
+        if self.smbconnection is None:
+            dce = self.dce_rpc_connect(r'ncacn_np:%s[\PIPE\srvsvc]' % self.addr, srvs.MSRPC_UUID_SRVS)
+            if dce is not None:
+                dce.disconnect()
+        return self.smbconnection
+
+    def get_smb_info(self):
+        """
+        Check if the SMB server requires signing
+        """
+        if self.smb_connect() is None:
+            return {'Result': None, 'Collected': False, 'FailureReason': 'Could not connect to SMB'}
+        smbserver = self.smbconnection.getSMBServer()
+        if isinstance(smbserver, SMB3):
+            # isSigningRequired() is always true for SMB 3.1.1, so check what the server requested
+            required = smbserver._Connection['ServerSecurityMode'] & SMB2_NEGOTIATE_SIGNING_REQUIRED == SMB2_NEGOTIATE_SIGNING_REQUIRED
+        else:
+            required = self.smbconnection.isSigningRequired()
+        return {'Result': {'SigningEnabled': required}, 'Collected': True, 'FailureReason': None}
+
+    def get_webclient_running(self):
+        """
+        Check if the WebClient service is running, by checking if its named pipe exists
+        """
+        if self.smb_connect() is None:
+            return {'Result': None, 'Collected': False, 'FailureReason': 'Could not connect to SMB'}
+        tid = self.smbconnection.connectTree('IPC$')
+        try:
+            fid = self.smbconnection.openFile(tid, 'DAV RPC SERVICE')
+            self.smbconnection.closeFile(tid, fid)
+            running = True
+        except SessionError as e:
+            if e.getErrorCode() == STATUS_OBJECT_NAME_NOT_FOUND:
+                running = False
+            elif e.getErrorCode() == STATUS_ACCESS_DENIED:
+                # The pipe exists, but we are not allowed to open it
+                running = True
+            else:
+                return {'Result': None, 'Collected': False, 'FailureReason': str(e)}
+        finally:
+            self.smbconnection.disconnectTree(tid)
+        return {'Result': running, 'Collected': True, 'FailureReason': None}
 
     def get_ldap_services(self):
         """

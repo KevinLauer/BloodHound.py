@@ -44,6 +44,9 @@ If you want to restrict collection, specify the `--collectionmethod` parameter, 
 - *GPOLocalGroup* - Collects the local group memberships (Administrators, Remote Desktop Users, DCOM Users, Remote Management Users) that are set with Group Policy, by reading the GPOs from SYSVOL
 - *DCRegistry* - Reads registry values on domain controllers that are relevant for certificate authentication and Netlogon
 - *LdapServices* - Checks if LDAP and LDAPS are available on domain controllers, and whether LDAP signing and LDAPS channel binding are required
+- *NTLMRegistry* - Reads the registry values that configure NTLM and SMB signing on computers
+- *SmbInfo* - Checks if computers require SMB signing
+- *WebClientService* - Checks if the WebClient service is running on computers
 - *DCOnly* - Runs all collection methods that can be queried from the DC only, no connection to member hosts/servers needed. This is equal to Group,Acl,Trusts,ObjectProps,Container,CertServices,Site,GPOLocalGroup
 - *Session* - Performs session collection
 - *Acl* - Performs ACL collection

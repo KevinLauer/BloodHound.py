@@ -152,6 +152,12 @@ class ComputerEnumerator(MembershipEnumerator):
 
                 # A failure here should not prevent the other information from being written
                 try:
+                    if 'ntlmregistry' in self.collect:
+                        c.ntlm_registry = c.get_ntlm_registry_data()
+                    if 'smbinfo' in self.collect:
+                        c.smb_info = c.get_smb_info()
+                    if 'webclientservice' in self.collect:
+                        c.webclient_running = c.get_webclient_running()
                     if ADUtils.is_dc(entry):
                         if 'dcregistry' in self.collect:
                             c.dcregistry = c.get_dc_registry_data()
