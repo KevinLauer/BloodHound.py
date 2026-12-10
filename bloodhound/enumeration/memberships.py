@@ -71,6 +71,14 @@ class MembershipEnumerator(object):
             return None
         return '%s-%d' % ('-'.join(entry['attributes']['objectSid'].split('-')[:-1]), primarygroupid)
 
+    def get_contained_by(self, entry):
+        """
+        Get the parent container or OU of an object
+        """
+        if 'container' not in self.collect:
+            return None
+        return self.addomain.get_parent_object(ADUtils.get_entry_property(entry, 'distinguishedName', ''))
+
     @staticmethod
     def add_user_properties(user, entry):
         """
@@ -146,7 +154,7 @@ class MembershipEnumerator(object):
                 "ObjectIdentifier": ADUtils.get_entry_property(entry, 'objectSid'),
                 "DomainSID": self.addomain.domain_object.sid,
                 "PrimaryGroupSID": MembershipEnumerator.get_primary_membership(entry),
-                "ContainedBy": None,
+                "ContainedBy": self.get_contained_by(entry),
                 "Properties": {
                     "name": resolved_entry['principal'],
                     "domain": self.addomain.domain.upper(),
@@ -293,7 +301,7 @@ class MembershipEnumerator(object):
                     "name": resolved_entry['principal'],
                     "distinguishedname": ADUtils.get_entry_property(entry, 'distinguishedName').upper()
                 },
-                "ContainedBy": None,
+                "ContainedBy": self.get_contained_by(entry),
                 "Members": [],
                 "HasSIDHistory": [],
                 "Aces": [],
@@ -462,6 +470,7 @@ class MembershipEnumerator(object):
                 },
                 "IsDeleted": False,
                 "IsACLProtected": False,
+                "ContainedBy": None,
                 "Aces": [],
             }
             
@@ -545,6 +554,7 @@ class MembershipEnumerator(object):
                 },
                 "IsDeleted": False,
                 "IsACLProtected": False,
+                "ContainedBy": self.get_contained_by(entry),
                 "Aces": [],
                 "Links": [],
                 "ChildObjects": [],
@@ -562,6 +572,8 @@ class MembershipEnumerator(object):
                 ou['Properties'].update(ADUtils.get_common_properties(entry))
             
             for childentry in self.addc.get_childobjects(ou["Properties"]["distinguishedname"]):
+                if ADUtils.is_filtered_container_child(ADUtils.get_entry_property(childentry, 'distinguishedName')):
+                    continue
                 resolved_childentry = ADUtils.resolve_ad_entry(childentry)
                 # Skip children with empty ID because it breaks ingestion
                 if not resolved_childentry['objectid']:
@@ -660,7 +672,7 @@ class MembershipEnumerator(object):
                 },
                 "IsDeleted": False,
                 "IsACLProtected": False,
-                "ContainedBy": None,
+                "ContainedBy": self.get_contained_by(entry),
                 "Aces": [],
                 "ChildObjects": [],
             }
@@ -685,7 +697,7 @@ class MembershipEnumerator(object):
             # Create cache entry for links
             link_output = {
                 "ObjectIdentifier": container['ObjectIdentifier'],
-                "ObjectType": 'container'
+                "ObjectType": resolved_entry['type']
             }
             self.addomain.dncache[ADUtils.get_entry_property(entry, 'distinguishedName').upper()] = link_output
 

@@ -306,7 +306,7 @@ class ADUtils(object):
         if not ADUtils.get_entry_property(entry, 'sAMAccountName'):
             if 'ForeignSecurityPrincipals' in dn and not 'container' in ADUtils.get_entry_property(entry, 'objectClass', []):
                 resolved['principal'] = domain.upper()
-                resolved['type'] = 'foreignsecurityprincipal'
+                resolved['type'] = 'Base'
                 ename = ADUtils.get_entry_property(entry, 'name')
                 if ename:
                     # Fix wellknown entries
@@ -319,6 +319,10 @@ class ADUtils(object):
                     else:
                         # Foreign security principal
                         resolved['objectid'] = ename
+            elif 'domain' in ADUtils.get_entry_property(entry, 'objectClass', []):
+                # Domains are identified by their SID
+                resolved['principal'] = domain.upper()
+                resolved['type'] = 'Domain'
             elif ADUtils.get_entry_property(entry, 'objectGUID'):
                 resolved['objectid'] = ADUtils.get_entry_property(entry, 'objectGUID', '').upper()[1:-1]
                 resolved['principal'] = ('%s@%s' % (ADUtils.get_entry_property(entry, 'name', ''), domain)).upper()

@@ -242,3 +242,15 @@ def common_properties(object_class, description, when_created, object_guid):
     if guid:
         props['objectguid'] = guid
     return props
+
+def strip_first_rdn(distinguished_name):
+    """
+    Get the DN of the parent object by removing the first RDN, taking
+    escaped commas into account
+    """
+    index = distinguished_name.find(',')
+    while index > 0 and distinguished_name[index - 1] == '\\':
+        index = distinguished_name.find(',', index + 1)
+    if index < 0:
+        return ''
+    return distinguished_name[index + 1:]

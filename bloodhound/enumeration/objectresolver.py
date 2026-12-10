@@ -57,7 +57,7 @@ class ObjectResolver(object):
             distinguishedname = self.addc.ldap_get_single(distinguishedname,
                                                           use_gc=use_gc,
                                                           use_resolver=True,
-                                                          attributes=['sAMAccountName', 'distinguishedName', 'sAMAccountType', 'objectSid', 'name'])
+                                                          attributes=['sAMAccountName', 'distinguishedName', 'sAMAccountType', 'objectSid', 'objectGUID', 'objectClass', 'name'])
             return distinguishedname
 
     def resolve_samname(self, samname, use_gc=True, allow_filter=False):

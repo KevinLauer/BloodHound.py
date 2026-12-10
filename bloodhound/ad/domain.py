@@ -37,6 +37,7 @@ from ldap3.core.exceptions import LDAPKeyError, LDAPAttributeError, LDAPCursorEr
 from ldap3.protocol.microsoft import security_descriptor_control
 from bloodhound.ad.utils import ADUtils, DNSCache, SidCache, SamCache, CollectionException
 from bloodhound.ad.computer import ADComputer
+from bloodhound.ad.properties import strip_first_rdn
 from bloodhound.ad.queries import (
     BUILTIN_DOMAINS_FILTER,
     CHILD_ATTRIBUTES,
@@ -894,10 +895,19 @@ class AD(object):
                 resolved_entry['objectid'] = self.get_wellknown_identifier(sid, ADUtils.ldap2domain(distinguishedname))
             linkentry = {
                 "ObjectIdentifier": resolved_entry['objectid'],
-                "ObjectType": resolved_entry['type'].capitalize()
+                "ObjectType": resolved_entry['type']
             }
             self.dncache[distinguishedname.upper()] = linkentry
         return linkentry
+
+    def get_parent_object(self, distinguishedname):
+        """
+        Get the container, OU or domain that contains an object
+        """
+        parent_dn = strip_first_rdn(distinguishedname)
+        if not parent_dn:
+            return None
+        return self.get_dn_from_cache_or_ldap(parent_dn)
 
     def get_wellknown_identifier(self, sid, domain=None, collected=False):
         """

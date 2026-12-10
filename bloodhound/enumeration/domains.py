@@ -98,6 +98,7 @@ class DomainEnumerator(object):
 
         domain = {
             "ObjectIdentifier": domain_object['attributes']['objectSid'],
+            "ContainedBy": None,
             "Properties": {
                 "name": self.addomain.domain.upper(),
                 "domain": self.addomain.domain.upper(),

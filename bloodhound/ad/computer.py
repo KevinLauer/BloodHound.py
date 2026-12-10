@@ -152,6 +152,8 @@ class ADComputer(object):
         }
 
         props = data['Properties']
+        if 'container' in collect:
+            data['ContainedBy'] = self.ad.get_parent_object(ADUtils.get_entry_property(entry, 'distinguishedName', ''))
         props['unconstraineddelegation'] = uac['unconstraineddelegation']
         props['enabled'] = uac['enabled']
         props['trustedtoauth'] = uac['trustedtoauth']
