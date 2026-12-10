@@ -32,13 +32,25 @@ from bloodhound.enumeration.metadata import dumps
 MAX_ENTRIES = 40000
 
 class OutputWorker(object):
+    # Set with --prettyprint
+    pretty_print = False
+
+    @staticmethod
+    def get_indent_level():
+        """
+        The JSON output is indented with --prettyprint or if the logging level is DEBUG
+        """
+        if OutputWorker.pretty_print or logging.getLogger().getEffectiveLevel() == logging.DEBUG:
+            return 1
+        return None
+
     @staticmethod
     def add_objects(objects, enumtype, filename, methods=0):
         """
         Add objects to an output file that was already written by one of the workers
         below, or create the file if it does not exist yet.
         """
-        data = ','.join(json.dumps(obj) for obj in objects)
+        data = ','.join(json.dumps(obj, indent=OutputWorker.get_indent_level()) for obj in objects)
         if not os.path.exists(filename):
             with codecs.open(filename, 'w', 'utf-8') as out:
                 out.write('{"data":[%s],"meta":%s}' % (data, dumps(enumtype, len(objects), methods)))
@@ -70,11 +82,7 @@ class OutputWorker(object):
         computers_out = codecs.open(computers_filename, 'w', 'utf-8')
         filenumber = 0
 
-        # If the logging level is DEBUG, we ident the objects
-        if logging.getLogger().getEffectiveLevel() == logging.DEBUG:
-            indent_level = 1
-        else:
-            indent_level = None
+        indent_level = OutputWorker.get_indent_level()
 
         # Write start of the json file
         computers_out.write('{"data":[')
@@ -136,11 +144,7 @@ class OutputWorker(object):
             result_q.task_done()
             return
 
-        # If the logging level is DEBUG, we ident the objects
-        if logging.getLogger().getEffectiveLevel() == logging.DEBUG:
-            indent_level = 1
-        else:
-            indent_level = None
+        indent_level = OutputWorker.get_indent_level()
 
         # Write start of the json file
         membership_out.write('{"data":[')

@@ -30,6 +30,7 @@ from bloodhound.ad.trusts import ADDomainTrust
 from bloodhound.ad.properties import nano_duration, to_int
 from bloodhound.enumeration.acls import parse_binary_acl, get_owner_rights_properties
 from bloodhound.enumeration.metadata import meta, methods_value
+from bloodhound.enumeration.outputworker import OutputWorker
 
 class DomainEnumerator(object):
     """
@@ -66,11 +67,7 @@ class DomainEnumerator(object):
             logging.warning('Could not write file: %s' % filename)
             return
 
-        # If the logging level is DEBUG, we ident the objects
-        if logging.getLogger().getEffectiveLevel() == logging.DEBUG:
-            indent_level = 1
-        else:
-            indent_level = None
+        indent_level = OutputWorker.get_indent_level()
 
         # Todo: fix this properly. Current code is quick fix to work with domains
         # that have custom casing in their DN

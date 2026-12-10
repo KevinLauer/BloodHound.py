@@ -29,6 +29,7 @@ from bloodhound.ad.authentication import ADAuthentication
 from bloodhound.enumeration.computers import ComputerEnumerator
 from bloodhound.enumeration.memberships import MembershipEnumerator
 from bloodhound.enumeration.domains import DomainEnumerator
+from bloodhound.enumeration.outputworker import OutputWorker
 from bloodhound.enumeration.adcs import ADCSEnumerator
 from bloodhound.enumeration.sites import SiteEnumerator
 from bloodhound.enumeration.gpolocalgroups import GPOLocalGroupProcessor
@@ -297,6 +298,17 @@ def main():
                         metavar='PREFIX_NAME',
                         action='store',
                         help='String to prepend to output file names')
+    coopts.add_argument('--outputdirectory',
+                        metavar='DIRECTORY',
+                        action='store',
+                        help='Directory to write the output files to (default: current directory)')
+    coopts.add_argument('--zipfilename',
+                        metavar='FILENAME',
+                        action='store',
+                        help='Filename of the zip archive, implies --zip')
+    coopts.add_argument('--prettyprint',
+                        action='store_true',
+                        help='Indent the JSON output')
 
     args = parser.parse_args()
     logging.info('BloodHound.py for BloodHound Community Edition')
@@ -378,6 +390,15 @@ def main():
 
     # For adding timestamp prefix to the outputfiles 
     timestamp = datetime.datetime.fromtimestamp(time.time()).strftime('%Y%m%d%H%M%S') + "_"
+    OutputWorker.pretty_print = args.prettyprint
+    if args.outputdirectory:
+        # Input files are relative to the original working directory
+        if args.computerfile:
+            args.computerfile = os.path.abspath(args.computerfile)
+        if args.cachefile:
+            args.cachefile = os.path.abspath(args.cachefile)
+        os.makedirs(args.outputdirectory, exist_ok=True)
+        os.chdir(args.outputdirectory)
     bloodhound = BloodHound(ad)
     bloodhound.connect()
     bloodhound.run(collect=collect,
@@ -389,13 +410,19 @@ def main():
                    exclude_dcs=args.exclude_dcs,
                    fileNamePrefix=args.outputprefix)
     #If args --zip is true, the compress output  
-    if args.zip:
-        logging.info("Compressing output into " + timestamp + "bloodhound.zip")
+    if args.zip or args.zipfilename:
+        if args.zipfilename:
+            zip_filename = args.zipfilename
+        elif args.outputprefix != None:
+            zip_filename = args.outputprefix + "_" + timestamp + "bloodhound.zip"
+        else:
+            zip_filename = timestamp + "bloodhound.zip"
+        logging.info("Compressing output into " + zip_filename)
         # Get a list of files in the current dir
         list_of_files = os.listdir(os.getcwd())
         # Create handle to zip file with timestamp prefix
         if(args.outputprefix!=None):
-            with ZipFile(args.outputprefix + "_" + timestamp + "bloodhound.zip",'w') as zip:
+            with ZipFile(zip_filename,'w') as zip:
                 # For each of those files we fetched
                 for each_file in list_of_files:
                     # If the files starts with the current timestamp and ends in json
@@ -405,7 +432,7 @@ def main():
                         # Remove it from disk
                         os.remove(each_file)
         else:
-            with ZipFile(timestamp + "bloodhound.zip",'w') as zip:
+            with ZipFile(zip_filename,'w') as zip:
                 # For each of those files we fetched
                 for each_file in list_of_files:
                     # If the files starts with the current timestamp and ends in json
