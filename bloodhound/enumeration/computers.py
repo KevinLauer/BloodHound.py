@@ -152,6 +152,8 @@ class ComputerEnumerator(MembershipEnumerator):
 
                 # A failure here should not prevent the other information from being written
                 try:
+                    if 'userrights' in self.collect:
+                        c.user_rights = c.rpc_get_user_rights(ADUtils.is_dc(entry))
                     if 'ntlmregistry' in self.collect:
                         c.ntlm_registry = c.get_ntlm_registry_data()
                     if 'smbinfo' in self.collect:

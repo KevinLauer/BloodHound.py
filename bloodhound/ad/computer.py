@@ -45,12 +45,17 @@ from impacket.smb import SMB
 from impacket.smbconnection import SessionError
 from impacket import smb
 from impacket.smb3structs import SMB2_DIALECT_21, SMB2_NEGOTIATE_SIGNING_REQUIRED
-from impacket.nt_errors import STATUS_ACCESS_DENIED, STATUS_OBJECT_NAME_NOT_FOUND
+from impacket.nt_errors import STATUS_ACCESS_DENIED, STATUS_OBJECT_NAME_NOT_FOUND, STATUS_NO_MORE_ENTRIES, STATUS_SOME_NOT_MAPPED
 # Try to import exceptions here, if this does not succeed, then impacket version is too old
 try:
     HostnameValidationExceptions = (SMB3.HostnameValidationException, SMB.HostnameValidationException)
 except AttributeError:
     HostnameValidationExceptions = ()
+
+# SIDs that are ignored in local groups and user rights, like SharpHound does
+FILTERED_LOCAL_SIDS = ['S-1-0', 'S-1-0-0', 'S-1-2', 'S-1-2-0', 'S-1-2-1', 'S-1-5-3', 'S-1-5-4', 'S-1-5-6',
+                       'S-1-5-17', 'S-1-5-18', 'S-1-5-19', 'S-1-5-20']
+FILTERED_LOCAL_SID_PREFIXES = ('S-1-5-80', 'S-1-5-82', 'S-1-5-90', 'S-1-5-96')
 
 class ADComputer(object):
     """
@@ -103,6 +108,7 @@ class ADComputer(object):
         self.ntlm_registry = None
         self.smb_info = None
         self.webclient_running = None
+        self.user_rights = []
 
     def get_bloodhound_data(self, entry, collect, skip_acl=False):
         uac = ADUtils.get_user_account_control(entry)
@@ -146,7 +152,7 @@ class ADComputer(object):
             # },
             # New groups format, filed in below
             'LocalGroups': [],
-            'UserRights': [],
+            'UserRights': self.user_rights,
             'AllowedToDelegate': [],
             'Sessions': {
                 'Collected': 'session' in collect and not self.permanentfailure,
@@ -452,6 +458,88 @@ class ADComputer(object):
         finally:
             self.smbconnection.disconnectTree(tid)
         return {'Result': running, 'Collected': True, 'FailureReason': None}
+
+    def get_local_principal(self, sid, is_dc):
+        """
+        Convert the SID of a member of a local group or user right to a BloodHound principal,
+        in the same way as SharpHound. Returns None for SIDs that are ignored.
+        Accounts that are local to the computer should be resolved with add_local_account.
+        """
+        if sid in FILTERED_LOCAL_SIDS or sid.startswith(FILTERED_LOCAL_SID_PREFIXES):
+            return None
+        # Except for Everyone and Authenticated Users, well-known principals refer to the
+        # computer itself. On DCs these are the domain principals.
+        if not is_dc and sid in ADUtils.WELLKNOWN_SIDS and sid not in ('S-1-1-0', 'S-1-5-11'):
+            return {
+                'ObjectIdentifier': '%s-%s' % (self.objectsid, sid.split('-')[-1]),
+                'ObjectType': 'ADLocal' + ADUtils.WELLKNOWN_SIDS[sid][1].capitalize()
+            }
+        return self.aceresolver.resolve_sid(sid)
+
+    def add_local_account(self, results, local_names, rid, name, sid_type):
+        """
+        Add an account of the computer itself to the results. Like SharpHound,
+        local users are skipped.
+        """
+        if sid_type == lsat.SID_NAME_USE.SidTypeUser:
+            return
+        objectid = '%s-%d' % (self.objectsid, rid)
+        results.append({'ObjectIdentifier': objectid, 'ObjectType': 'ADLocalGroup'})
+        local_names.append({'ObjectId': objectid, 'PrincipalName': name})
+
+    def rpc_get_user_rights(self, is_dc):
+        """
+        Get the principals that are allowed to log on with RDP (SeRemoteInteractiveLogonRight)
+        """
+        result = {
+            'Privilege': 'SeRemoteInteractiveLogonRight',
+            'Results': [],
+            'LocalNames': [],
+            'Collected': False,
+            'FailureReason': None
+        }
+        dce = self.dce_rpc_connect(r'ncacn_np:%s[\PIPE\lsarpc]' % self.addr, lsat.MSRPC_UUID_LSAT)
+        if dce is None:
+            result['FailureReason'] = 'Could not connect to the LSA service'
+            return [result]
+        try:
+            policy = lsad.hLsarOpenPolicy2(dce, lsad.POLICY_VIEW_LOCAL_INFORMATION | lsad.POLICY_LOOKUP_NAMES | MAXIMUM_ALLOWED)['PolicyHandle']
+            try:
+                resp = lsad.hLsarEnumerateAccountsWithUserRight(dce, policy, result['Privilege'])
+                sids = [account['Sid'].formatCanonical() for account in resp['EnumerationBuffer']['Information']]
+            except lsad.DCERPCSessionError as e:
+                if e.get_error_code() != STATUS_NO_MORE_ENTRIES:
+                    raise
+                sids = []
+            # The accounts of the computer itself, DCs do not have these
+            machine_sid = None
+            if not is_dc:
+                resp = lsad.hLsarQueryInformationPolicy2(dce, policy, lsad.POLICY_INFORMATION_CLASS.PolicyLocalAccountDomainInformation)
+                machine_sid = resp['PolicyInformation']['PolicyLocalAccountDomainInfo']['DomainSid'].formatCanonical()
+            local_sids = []
+            for sid in sids:
+                if machine_sid and sid.startswith(machine_sid + '-'):
+                    local_sids.append(sid)
+                    continue
+                principal = self.get_local_principal(sid, is_dc)
+                if principal:
+                    result['Results'].append(principal)
+            if local_sids:
+                try:
+                    resp = lsat.hLsarLookupSids(dce, policy, local_sids, lsat.LSAP_LOOKUP_LEVEL.LsapLookupWksta)
+                except lsat.DCERPCSessionError as e:
+                    if e.get_error_code() != STATUS_SOME_NOT_MAPPED:
+                        raise
+                    resp = e.get_packet()
+                for sid, name in zip(local_sids, resp['TranslatedNames']['Names']):
+                    self.add_local_account(result['Results'], result['LocalNames'], int(sid.split('-')[-1]), name['Name'], name['Use'])
+            result['Collected'] = True
+        except DCERPCException as e:
+            logging.debug('Could not collect user rights on %s: %s', self.hostname, e)
+            result['FailureReason'] = str(e)
+        finally:
+            dce.disconnect()
+        return [result]
 
     def get_ldap_services(self):
         """
