@@ -169,6 +169,8 @@ class ComputerEnumerator(MembershipEnumerator):
                         c.smb_info = c.get_smb_info()
                     if 'webclientservice' in self.collect:
                         c.webclient_running = c.get_webclient_running()
+                    if 'azureregistry' in self.collect:
+                        c.azure_vm_id = c.get_azure_vm_id()
                     if ADUtils.is_dc(entry):
                         if 'dcregistry' in self.collect:
                             c.dcregistry = c.get_dc_registry_data()

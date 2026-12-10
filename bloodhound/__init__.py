@@ -78,7 +78,8 @@ class BloodHound(object):
 
         # Check early if we should enumerate computers as well
         do_computer_enum = any(method in collect for method in ['localadmin', 'session', 'loggedon', 'experimental', 'rdp', 'dcom', 'psremote',
-                                                                'dcregistry', 'ldapservices', 'ntlmregistry', 'smbinfo', 'webclientservice', 'userrights'])
+                                                                'dcregistry', 'ldapservices', 'ntlmregistry', 'smbinfo', 'webclientservice', 'userrights',
+                                                                'azureregistry'])
         # Shared by the OU and domain enumeration, so GPOs are only read once
         if 'gpolocalgroup' in collect:
             gpo_processor = GPOLocalGroupProcessor(self.ad, self.pdc)
@@ -133,18 +134,19 @@ def resolve_collection_methods(methods, stealth=False):
     """
     valid_methods = ['group', 'localadmin', 'session', 'trusts', 'loggedon', 'objectprops', 'experimental', 'acl',
                      'dcom', 'rdp', 'psremote', 'container', 'certservices', 'site', 'gpolocalgroup', 'dcregistry',
-                     'ldapservices', 'ntlmregistry', 'smbinfo', 'webclientservice', 'userrights', 'caregistry', 'spntargets']
+                     'ldapservices', 'ntlmregistry', 'smbinfo', 'webclientservice', 'userrights', 'caregistry', 'spntargets',
+                     'azureregistry']
     method_groups = {
         'default': ['group', 'localadmin', 'session', 'trusts'],
         # Similar to SharpHound, All is not really all, it excludes loggedon
         'all': ['group', 'localadmin', 'session', 'trusts', 'objectprops', 'acl', 'dcom', 'rdp', 'psremote', 'container',
                 'certservices', 'site', 'gpolocalgroup', 'dcregistry', 'ldapservices', 'ntlmregistry', 'smbinfo',
-                'webclientservice', 'userrights', 'caregistry', 'spntargets'],
+                'webclientservice', 'userrights', 'caregistry', 'spntargets', 'azureregistry'],
         # DC only, does not collect to computers
         'dconly': ['group', 'trusts', 'objectprops', 'acl', 'container', 'certservices', 'site', 'gpolocalgroup'],
         # Only the methods that connect to computers
         'computeronly': ['localadmin', 'rdp', 'dcom', 'psremote', 'session', 'userrights', 'caregistry', 'dcregistry',
-                         'webclientservice', 'smbinfo', 'ntlmregistry'],
+                         'webclientservice', 'smbinfo', 'ntlmregistry', 'azureregistry'],
         'localgroup': ['localadmin', 'rdp', 'dcom', 'psremote'],
         'none': [],
     }
@@ -161,7 +163,7 @@ def resolve_collection_methods(methods, stealth=False):
         # Like SharpHound, skip the methods that connect to many computers or need admin rights,
         # and use the local groups from GPOs instead of collecting them on the computers
         removed = validated_methods.intersection(['loggedon', 'localadmin', 'rdp', 'dcom', 'psremote',
-                                                  'caregistry', 'dcregistry', 'ntlmregistry'])
+                                                  'caregistry', 'dcregistry', 'ntlmregistry', 'azureregistry'])
         if removed:
             logging.info('Stealth collection: not collecting %s', ', '.join(sorted(removed)))
             validated_methods -= removed
@@ -246,7 +248,7 @@ def main():
                              'Trusts, Default (all previous), DCOnly (no computer connections), DCOM, RDP,'
                              'PSRemote, LoggedOn, Container, ObjectProps, ACL, CertServices, Site, GPOLocalGroup, '
                              'DCRegistry, LdapServices, NTLMRegistry, SmbInfo, WebClientService, '
-                             'UserRights, CARegistry, SPNTargets, ComputerOnly (only methods that connect to computers), '
+                             'UserRights, CARegistry, SPNTargets, AzureRegistry, ComputerOnly (only methods that connect to computers), '
                              'LocalGroup (LocalAdmin, RDP, DCOM and PSRemote), None, All (all except LoggedOn). '
                              'You can specify more than one by separating them with a comma. (default: Default)')
     parser.add_argument('--stealth',

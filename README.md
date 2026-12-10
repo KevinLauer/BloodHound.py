@@ -48,10 +48,11 @@ If you want to restrict collection, specify the `--collectionmethod` parameter, 
 - *SmbInfo* - Checks if computers require SMB signing
 - *WebClientService* - Checks if the WebClient service is running on computers
 - *UserRights* - Collects which principals are allowed to log on with RDP (SeRemoteInteractiveLogonRight) on computers
+- *AzureRegistry* - Reads the ID of Azure VMs from the registry of computers
 - *CARegistry* - Collects the configuration of Enterprise CAs from the registry of the CA servers, and checks their web enrollment endpoints for NTLM authentication. This also collects the AD Certificate Services objects
 - *DCOnly* - Runs all collection methods that can be queried from the DC only, no connection to member hosts/servers needed. This is equal to Group,Acl,Trusts,ObjectProps,Container,CertServices,Site,GPOLocalGroup
 - *SPNTargets* - Collects the MSSQL servers that users are the service account of, from their service principal names
-- *ComputerOnly* - Runs all collection methods that connect to computers: LocalAdmin,RDP,DCOM,PSRemote,Session,UserRights,CARegistry,DCRegistry,WebClientService,SmbInfo,NTLMRegistry
+- *ComputerOnly* - Runs all collection methods that connect to computers: LocalAdmin,RDP,DCOM,PSRemote,Session,UserRights,CARegistry,DCRegistry,WebClientService,SmbInfo,NTLMRegistry,AzureRegistry
 - *LocalGroup* - Collects all local groups, equal to LocalAdmin,RDP,DCOM,PSRemote
 - *None* - Collects nothing
 - *Session* - Performs session collection

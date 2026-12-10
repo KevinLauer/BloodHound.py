@@ -98,10 +98,11 @@ class ADComputer(object):
             'VulnerableNetlogonSecurityDescriptor': None
         }
         self.ldap_services = {}
-        # Host information, collected with the NTLMRegistry, SmbInfo and WebClientService methods
+        # Host information, collected with the NTLMRegistry, SmbInfo, WebClientService and AzureRegistry methods
         self.ntlm_registry = None
         self.smb_info = None
         self.webclient_running = None
+        self.azure_vm_id = None
         self.user_rights = []
         self.local_groups = []
 
@@ -176,6 +177,8 @@ class ADComputer(object):
 
         props = data['Properties']
         props.update(self.ldap_services)
+        if self.azure_vm_id:
+            props['azvmid'] = self.azure_vm_id
         if 'container' in collect:
             data['ContainedBy'] = self.ad.get_parent_object(ADUtils.get_entry_property(entry, 'distinguishedName', ''))
         props['unconstraineddelegation'] = uac['unconstraineddelegation']
@@ -384,6 +387,16 @@ class ADComputer(object):
         if data['Result']['ClientAllowedNTLMServers'] is not None:
             data['Result']['ClientAllowedNTLMServers'] = data['Result']['ClientAllowedNTLMServers'].split('\x00')
         return data
+
+    def get_azure_vm_id(self):
+        """
+        Read the ID of the Azure VM, returns None if this is not an Azure VM
+        """
+        with RegistrySession(self) as registry:
+            vm_id = registry.read_value(r'SOFTWARE\Microsoft\Windows Azure', 'VmId')['Value']
+        if vm_id:
+            return str(vm_id).strip().lower() or None
+        return None
 
     def smb_connect(self):
         """
