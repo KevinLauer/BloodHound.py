@@ -22,10 +22,11 @@
 #
 ####################
 
-import os, sys, logging, argparse, getpass, time, re, datetime
+import os, sys, logging, argparse, getpass, time, re, datetime, copy
 from zipfile import ZipFile
 from bloodhound.ad.domain import AD, ADDC
 from bloodhound.ad.authentication import ADAuthentication
+from bloodhound.ad.utils import ADUtils
 from bloodhound.enumeration.computers import ComputerEnumerator
 from bloodhound.enumeration.memberships import MembershipEnumerator
 from bloodhound.enumeration.domains import DomainEnumerator
@@ -167,6 +168,61 @@ def resolve_collection_methods(methods, stealth=False):
             if removed.intersection(method_groups['localgroup']):
                 validated_methods.add('gpolocalgroup')
     return validated_methods
+
+def connect_domain(domain, bloodhound, args):
+    """
+    Connect to another domain in the forest or a trusted domain with the same credentials
+    and options as the initial domain. Returns None if no domain controller was found.
+    """
+    auth = copy.copy(bloodhound.ad.auth)
+    auth.domain = domain.lower()
+    auth.kdc = None
+    auth.tgt = None
+    ad = AD(auth=auth, domain=domain, nameserver=args.nameserver, dns_tcp=args.dns_tcp, dns_timeout=args.dns_timeout, use_ldaps=args.use_ldaps)
+    ad.ldap_filter = bloodhound.ad.ldap_filter
+    ad.dns_resolve(domain=domain, options=args)
+    if len(ad.dcs()) == 0 or not ad.baseDN:
+        logging.warning('Could not find a domain controller for domain %s, skipping it', domain)
+        return None
+    if args.auth_method in ('auto', 'kerberos'):
+        auth.get_tgt()
+    domain_bloodhound = BloodHound(ad)
+    domain_bloodhound.connect()
+    # Make sure we can authenticate before the domain is collected
+    domain_bloodhound.pdc.ldap_connect()
+    return domain_bloodhound
+
+def connect_other_domains(bloodhound, args):
+    """
+    Connect to the other domains to collect. Like SharpHound, --recursedomains follows all trusts
+    recursively, while --searchforest only collects the other domains in the forest.
+    """
+    domains = []
+    seen = set([bloodhound.ad.domain.lower()])
+    queue = [bloodhound]
+    while queue:
+        current = queue.pop(0)
+        if args.recursedomains:
+            names = [ADUtils.get_entry_property(entry, 'name') for entry in current.pdc.get_trusts()]
+        else:
+            current.pdc.ldap_connect()
+            current.pdc.get_forest_domains()
+            names = [ADUtils.ldap2domain(dn) for dn in current.ad.domains]
+        for name in names:
+            if not name or name.lower() in seen:
+                continue
+            seen.add(name.lower())
+            logging.info('Connecting to domain %s', name)
+            try:
+                domain = connect_domain(name, bloodhound, args)
+            except Exception as e:
+                logging.warning('Could not connect to domain %s, skipping it: %s', name, e)
+                continue
+            if domain is not None:
+                domains.append(domain)
+                if args.recursedomains:
+                    queue.append(domain)
+    return domains
 
 def main():
 #    logging.basicConfig(stream=sys.stderr, level=logging.INFO)
@@ -311,6 +367,13 @@ def main():
     coopts.add_argument('--distinguishedname',
                         action='store',
                         help='Only collect users, groups, computers, OUs, GPOs and containers below this DN')
+    coopts.add_argument('-s',
+                        '--searchforest',
+                        action='store_true',
+                        help='Also collect the other domains in the forest')
+    coopts.add_argument('--recursedomains',
+                        action='store_true',
+                        help='Also collect all domains reachable via trusts, recursively')
     coopts.add_argument('--computerfile',
                         action='store',
                         help='File containing computer FQDNs to use as allowlist for any computer based methods')
@@ -447,10 +510,19 @@ def main():
         os.chdir(args.outputdirectory)
     bloodhound = BloodHound(ad)
     bloodhound.connect()
-    bloodhound.run(collect=collect,
+    domains = [bloodhound]
+    if args.searchforest or args.recursedomains:
+        domains += connect_other_domains(bloodhound, args)
+    for domain in domains:
+        if args.searchforest or args.recursedomains:
+            # Prevent the output files of the domains from overwriting each other
+            file_timestamp = timestamp + domain.ad.domain.lower() + '_'
+        else:
+            file_timestamp = timestamp
+        domain.run(collect=collect,
                    num_workers=args.workers,
                    disable_pooling=args.disable_pooling,
-                   timestamp=timestamp,
+                   timestamp=file_timestamp,
                    computerfile=args.computerfile,
                    cachefile=args.cachefile,
                    exclude_dcs=args.exclude_dcs,

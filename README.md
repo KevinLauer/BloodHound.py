@@ -68,6 +68,8 @@ With `--stealth`, the collection methods that connect to many computers or requi
 
 The collection of users, groups, computers, OUs, GPOs and containers can be limited with `--ldapfilter`, which is added to the LDAP queries, and with `--distinguishedname`, which sets the search base of the queries.
 
+With `-s`/`--searchforest`, the other domains in the forest are also collected. With `--recursedomains`, all domains that can be reached via trusts are collected, recursively. The same credentials are used for all domains and the output files are prefixed with the domain name.
+
 You can override some of the automatic detection options, such as the hostname of the primary Domain Controller if you want to use a different Domain Controller with `-dc`, or specify your own Global Catalog with `-gc`.
 
 ## Limitations
