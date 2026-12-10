@@ -297,7 +297,8 @@ class ADComputer(object):
                                        ADUtils.get_entry_property(entry,
                                                                   'nTSecurityDescriptor',
                                                                   raw=True),
-                                       self.addc.objecttype_guid_map)
+                                       self.addc.objecttype_guid_map,
+                                       self.ad.adminsdholder_hash)
             # Parse aces
             data['Aces'] = self.aceresolver.resolve_aces(aces)
             data['Properties'].update(get_owner_rights_properties(data['Aces']))

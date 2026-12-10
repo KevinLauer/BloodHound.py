@@ -110,6 +110,35 @@ def get_inheritance_hashes(sd):
             hashes.append(get_ace_hash(ace_object))
     return hashes
 
+# Names of the .NET InheritanceFlags enum values
+INHERITANCE_FLAGS = ['None', 'ContainerInherit', 'ObjectInherit', 'ContainerInherit, ObjectInherit']
+
+def calculate_implicit_acl_hash(sd):
+    """
+    Calculate a hash of the explicit (not inherited) ACEs of an object, in the same way as SharpHound.
+    Objects that are protected by AdminSDHolder have the same hash as the AdminSDHolder object.
+    """
+    aces = []
+    for ace_object in sd.dacl.aces:
+        if ace_object.acedata is None or ace_object.has_flag(ACE.INHERITED_ACE):
+            continue
+        is_deny = ace_object.ace.AceType in (0x01, 0x06)
+        inheritance = 0
+        if ace_object.has_flag(ACE.CONTAINER_INHERIT_ACE):
+            inheritance |= 1
+        if ace_object.has_flag(ACE.OBJECT_INHERIT_ACE):
+            inheritance |= 2
+        object_type, inherited_object_type = get_ace_object_types(ace_object)
+        aces.append((is_deny, str(ace_object.acedata.sid), ace_object.acedata.mask.mask,
+                     object_type, inherited_object_type, inheritance))
+    if not aces:
+        return ''
+    values = ['%s|%s|%s|%s|%s|%s' % (sid, flags_to_string(mask, AD_RIGHTS), 'Deny' if is_deny else 'Allow',
+                                     object_type, inherited_object_type, INHERITANCE_FLAGS[inheritance])
+              for is_deny, sid, mask, object_type, inherited_object_type, inheritance in sorted(aces)]
+    value = ';'.join(values) + '|DaclProtected:%s' % sd.has_control(sd.PD)
+    return hashlib.sha1(value.encode('utf-8')).hexdigest().upper()
+
 def get_owner_rights_properties(aces):
     """
     Properties that indicate if any of the (inherited) ACEs grant rights to the OWNER RIGHTS principal
@@ -119,7 +148,7 @@ def get_owner_rights_properties(aces):
         'doesanyinheritedacegrantownerrights': any(ace['IsInheritedPermissionForOwnerRightsSid'] for ace in aces),
     }
 
-def parse_binary_acl(entry, entrytype, acl, objecttype_guid_map):
+def parse_binary_acl(entry, entrytype, acl, objecttype_guid_map, adminsdholder_hash=None):
     """
     Main ACL structure parse function.
     This is offloaded to subprocesses and takes the current entry and the
@@ -139,6 +168,11 @@ def parse_binary_acl(entry, entrytype, acl, objecttype_guid_map):
     entry['Properties']['isaclprotected'] = sd.has_control(sd.PD)
     if has_inheritance_hashes:
         entry['InheritanceHashes'] = get_inheritance_hashes(sd)
+    # Objects that are protected by AdminSDHolder have the same explicit ACEs as the AdminSDHolder object
+    if adminsdholder_hash and entrytype in ['user', 'group', 'computer']:
+        implicit_acl_hash = calculate_implicit_acl_hash(sd)
+        if implicit_acl_hash:
+            entry['Properties']['adminsdholderprotected'] = implicit_acl_hash == adminsdholder_hash
     relations = []
 
     # Parse owner

@@ -30,6 +30,7 @@ import threading
 import ldap3
 import ipaddress
 
+from io import BytesIO
 from uuid import UUID
 from dns import resolver
 from ldap3 import ALL_ATTRIBUTES, BASE, SUBTREE, LEVEL
@@ -39,6 +40,7 @@ from bloodhound.ad.utils import ADUtils, DNSCache, SidCache, SamCache, Collectio
 from bloodhound.ad.computer import ADComputer
 from bloodhound.ad.structures import LDAP_SID
 from bloodhound.ad.properties import strip_first_rdn
+from bloodhound.enumeration.acls import SecurityDescriptor, calculate_implicit_acl_hash
 from bloodhound.ad.queries import (
     BUILTIN_DOMAINS_FILTER,
     CONFIGURATION_CONTAINERS_FILTER,
@@ -674,8 +676,27 @@ class ADDC(ADComputer):
         self.get_objecttype()
         self.get_domains(acl=acls)
         self.get_forest_domains()
+        if acls:
+            self.ad.adminsdholder_hash = self.get_adminsdholder_hash()
         if cache_computers:
             self.get_computers_withcache(include_properties=props, acl=acls)
+
+    def get_adminsdholder_hash(self):
+        """
+        Get the hash of the AdminSDHolder ACL, which is compared with the ACL of
+        users, groups and computers to see if they are protected by AdminSDHolder
+        """
+        entries = self.search('(objectClass=*)',
+                              attributes=['nTSecurityDescriptor'],
+                              search_base='CN=AdminSDHolder,CN=System,%s' % self.ad.baseDN,
+                              search_scope=BASE,
+                              query_sd=True)
+        for entry in entries:
+            acl = ADUtils.get_entry_property(entry, 'nTSecurityDescriptor', raw=True)
+            if acl:
+                return calculate_implicit_acl_hash(SecurityDescriptor(BytesIO(acl)))
+        logging.warning('Could not read the AdminSDHolder ACL')
+        return None
 
     def get_root_domain(self):
         return ADUtils.ldap2domain(self.ldap.server.info.other['configurationNamingContext'][0])
@@ -759,6 +780,8 @@ class AD(object):
         self.wellknown_lock = threading.Lock()
         # Create SID cache for computer accounts
         self.computersidcache = SidCache()
+        # Hash of the AdminSDHolder ACL, only collected when collecting ACLs
+        self.adminsdholder_hash = None
         # Object Resolver, initialized later
         self.objectresolver = None
         # Number of domains within the forest
