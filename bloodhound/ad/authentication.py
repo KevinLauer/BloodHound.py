@@ -63,6 +63,9 @@ class ADAuthentication(object):
         self.auth_method = auth_method
         self.ldap_channel_binding = ldap_channel_binding
         self.ldaps_legacy_tls = ldaps_legacy_tls
+        # Non-default LDAP and LDAPS ports, not used for Global Catalog connections
+        self.ldap_port = None
+        self.ldap_ssl_port = None
 
         # Kerberos
         self.tgt = None
@@ -98,18 +101,23 @@ class ADAuthentication(object):
                 # Plain LDAP
                 server = Server("%s://%s:3268" % (protocol, ip), get_info=ALL)
         else: # no GC specified
+            port = self.ldap_ssl_port if protocol == 'ldaps' else self.ldap_port
+            if port:
+                address = "%s://%s:%d" % (protocol, ip, port)
+            else:
+                address = "%s://%s" % (protocol, ip)
             if protocol == 'ldaps' and self.ldaps_legacy_tls is True:
                 logging.debug("Using legacy LDAPS TLS settings")
                 version=ssl.PROTOCOL_TLSv1_2
                 tls = Tls(validate=ssl.CERT_NONE, version=version, ciphers='ALL:@SECLEVEL=0')
                 server = Server(
-                    "%s://%s" % (protocol,ip),
+                    address,
                     use_ssl=True,
                     get_info=ALL,
                     tls=tls
                 )
             else: # Use requested LDAP or LDAPS
-                server = Server("%s://%s" % (protocol, ip), get_info=ALL)
+                server = Server(address, get_info=ALL)
         # ldap3 supports auth with the NT hash. LM hash is actually ignored since only NTLMv2 is used.
         if self.nt_hash != '':
             if self.lm_hash != '':

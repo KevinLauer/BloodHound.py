@@ -326,6 +326,16 @@ def main():
     coopts.add_argument('--ldaps-legacy-tls',
                         action='store_true',
                         help='Use TLS 1.2 and legacy ciphers for all LDAPS connections')
+    coopts.add_argument('--ldapport',
+                        metavar='PORT',
+                        action='store',
+                        type=int,
+                        help='LDAP port to use instead of 389 (not used for the Global Catalog)')
+    coopts.add_argument('--ldapsslport',
+                        metavar='PORT',
+                        action='store',
+                        type=int,
+                        help='LDAPS port to use instead of 636 (not used for the Global Catalog)')
     coopts.add_argument('-op',
                         '--outputprefix',
                         metavar='PREFIX_NAME',
@@ -378,6 +388,9 @@ def main():
             logging.debug('Authentication: Kerberos ccache')
             args.auth_method = 'kerberos'
             auth = ADAuthentication(username=args.username, password=args.password, domain=args.domain, auth_method=args.auth_method, ldaps_legacy_tls=args.ldaps_legacy_tls)
+
+    auth.ldap_port = args.ldapport
+    auth.ldap_ssl_port = args.ldapsslport
 
     ad = AD(auth=auth, domain=args.domain, nameserver=args.nameserver, dns_tcp=args.dns_tcp, dns_timeout=args.dns_timeout, use_ldaps=args.use_ldaps)
     if args.ldapfilter:
