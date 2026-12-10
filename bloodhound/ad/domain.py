@@ -312,6 +312,25 @@ class ADDC(ADComputer):
             logging.warning('Could not determine NetBiosname of the domain: %s', str(e))
         return next(entries)
 
+    def get_configuration_naming_context(self):
+        try:
+            return self.ldap.server.info.other['configurationNamingContext'][0]
+        except (KeyError, IndexError, TypeError):
+            return None
+
+    def get_ds_heuristics(self):
+        """
+        Get the forest wide dSHeuristics value
+        """
+        configuration_nc = self.get_configuration_naming_context()
+        if not configuration_nc:
+            return None
+        entry = self.ldap_get_single('CN=Directory Service,CN=Windows NT,CN=Services,%s' % configuration_nc,
+                                     attributes=['dSHeuristics'])
+        if not entry:
+            return None
+        return ADUtils.get_entry_property(entry, 'dSHeuristics')
+
     def get_objecttype(self):
         """
         Function to get objecttype GUID
@@ -508,6 +527,8 @@ class ADDC(ADComputer):
             properties = merge_attributes(properties, OBJECT_PROPERTIES)
             if 'unixuserpassword' in self.objecttype_guid_map:
                 properties.append('unixuserpassword')
+            if 'mssfu30password' in self.objecttype_guid_map:
+                properties.append('msSFU30Password')
         if acl:
             properties.append('nTSecurityDescriptor')
 
@@ -547,6 +568,8 @@ class ADDC(ADComputer):
             # Difference between guid map which maps the lowercase schema object name and the property name itself
             if 'ms-DS-Allowed-To-Act-On-Behalf-Of-Other-Identity'.lower() in self.objecttype_guid_map:
                 properties.append('msDS-AllowedToActOnBehalfOfOtherIdentity')
+            if 'ms-DS-Host-Service-Account'.lower() in self.objecttype_guid_map:
+                properties.append('msDS-HostServiceAccount')
             if self.ad.has_laps:
                 properties.append('ms-mcs-admpwdexpirationtime')
             if self.ad.has_lapsv2:

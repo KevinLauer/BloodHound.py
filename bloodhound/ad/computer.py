@@ -24,7 +24,6 @@
 
 import logging
 import traceback
-import calendar
 import time
 import re
 from impacket.dcerpc.v5 import transport, samr, srvs, lsat, lsad, nrpc, wkst, scmr, tsch, rrp
@@ -88,12 +87,17 @@ class ADComputer(object):
         self.groupmapping = {}
 
     def get_bloodhound_data(self, entry, collect, skip_acl=False):
+        uac = ADUtils.get_user_account_control(entry)
         data = {
             'ObjectIdentifier': self.objectsid,
             'AllowedToAct': [],
             'PrimaryGroupSID': self.primarygroup,
             'ContainedBy': None,
             'DumpSMSAPassword': [],
+            'DomainSID': self.ad.domain_object.sid,
+            'IsDC': uac['isdc'],
+            'UnconstrainedDelegation': uac['unconstraineddelegation'],
+            'NtlmSessions': None,
             'Properties': {
                 'name': self.hostname.upper(),
                 'domainsid': self.ad.domain_object.sid,
@@ -148,33 +152,37 @@ class ADComputer(object):
         }
 
         props = data['Properties']
-        # via the TRUSTED_FOR_DELEGATION (0x00080000) flag in UAC
-        props['unconstraineddelegation'] = ADUtils.get_entry_property(entry, 'userAccountControl', default=0) & 0x00080000 == 0x00080000
-        props['enabled'] = ADUtils.get_entry_property(entry, 'userAccountControl', default=0) & 2 == 0
-        props['trustedtoauth'] = ADUtils.get_entry_property(entry, 'userAccountControl', default=0) & 0x01000000 == 0x01000000
+        props['unconstraineddelegation'] = uac['unconstraineddelegation']
+        props['enabled'] = uac['enabled']
+        props['trustedtoauth'] = uac['trustedtoauth']
         props['samaccountname'] = ADUtils.get_entry_property(entry, 'sAMAccountName')
 
         if 'objectprops' in collect or 'acl' in collect:
             props['haslaps'] = bool(ADUtils.get_entry_property(entry, 'ms-mcs-admpwdexpirationtime', 0) or ADUtils.get_entry_property(entry, 'mslaps-passwordexpirationtime', 0))
 
         if 'objectprops' in collect:
+            props.update(ADUtils.get_common_properties(entry))
+            props['isdc'] = uac['isdc']
+            props['isreadonlydc'] = uac['isreadonlydc']
+            props['encryptedtextpwdallowed'] = uac['encryptedtextpwdallowed']
+            props['usedeskeyonly'] = uac['usedeskeyonly']
+            props['logonscriptenabled'] = uac['logonscriptenabled']
+            props['lockedout'] = uac['lockedout']
+            props['passwordexpired'] = uac['passwordexpired']
+            props['useraccountcontrol'] = uac['useraccountcontrol']
+            props['supportedencryptiontypes'] = ADUtils.get_encryption_types(entry)
+            props['admincount'] = ADUtils.get_entry_property(entry, 'adminCount', 0) == 1
             props['lastlogon'] = ADUtils.win_timestamp_to_unix(
-                ADUtils.get_entry_property(entry, 'lastlogon', default=0, raw=True)
+                ADUtils.get_entry_property(entry, 'lastlogon', default=-1, raw=True)
             )
             props['lastlogontimestamp'] = ADUtils.win_timestamp_to_unix(
-                ADUtils.get_entry_property(entry, 'lastlogontimestamp', default=0, raw=True)
+                ADUtils.get_entry_property(entry, 'lastlogontimestamp', default=-1, raw=True)
             )
-            if props['lastlogontimestamp'] == 0:
-                props['lastlogontimestamp'] = -1
             props['pwdlastset'] = ADUtils.win_timestamp_to_unix(
-                ADUtils.get_entry_property(entry, 'pwdLastSet', default=0, raw=True)
+                ADUtils.get_entry_property(entry, 'pwdLastSet', default=-1, raw=True)
             )
-            whencreated = ADUtils.get_entry_property(entry, 'whencreated', default=0)
-            if not isinstance(whencreated, int):
-                whencreated = calendar.timegm(whencreated.timetuple())
-            props['whencreated'] = whencreated
             props['serviceprincipalnames'] = ADUtils.get_entry_property(entry, 'servicePrincipalName', [])
-            props['description'] = ADUtils.get_entry_property(entry, 'description')
+            props['email'] = ADUtils.get_entry_property(entry, 'mail')
 
             osname = ADUtils.get_entry_property(entry, 'operatingSystem')
             osservicepack = ADUtils.get_entry_property(entry, 'operatingSystemServicePack')
@@ -188,6 +196,8 @@ class ADComputer(object):
             props['sidhistory'] = [LDAP_SID(bsid).formatCanonical() for bsid in ADUtils.get_entry_property(entry, 'sIDHistory', [])]
             delegatehosts = ADUtils.get_entry_property(entry, 'msDS-AllowedToDelegateTo', [])
             delegatehosts_cache = []
+            # Multiple SPNs can point to the same object, only add it once
+            delegate_sids = set()
             for host in delegatehosts:
                 try:
                     target = host.split('/')[1].split(':')[0]
@@ -196,6 +206,9 @@ class ADComputer(object):
                     continue
                 try:
                     object_sid = self.ad.computersidcache.get(target.lower())
+                    if object_sid in delegate_sids:
+                        continue
+                    delegate_sids.add(object_sid)
                     data['AllowedToDelegate'].append({
                         'ObjectIdentifier': object_sid,
                         'ObjectType': ADUtils.resolve_ad_entry(
@@ -228,6 +241,9 @@ class ADComputer(object):
                                 object_resolved = ADUtils.resolve_ad_entry(object_entry[0])
                         else:
                             object_resolved = ADUtils.resolve_ad_entry(object_entry[0])
+                        if object_resolved['objectid'] in delegate_sids:
+                            continue
+                        delegate_sids.add(object_resolved['objectid'])
                         data['AllowedToDelegate'].append({
                             'ObjectIdentifier': object_resolved['objectid'],
                             'ObjectType': object_resolved['type'],
@@ -248,6 +264,12 @@ class ADComputer(object):
                     continue
                 if delegated['RightName'] == 'GenericAll':
                     data['AllowedToAct'].append({'ObjectIdentifier': delegated['PrincipalSID'], 'ObjectType': delegated['PrincipalType']})
+
+            # Standalone managed service accounts installed on this computer, which can read their password
+            for service_account in ADUtils.get_entry_property(entry, 'msDS-HostServiceAccount', []):
+                principal = self.ad.get_dn_from_cache_or_ldap(service_account)
+                if principal:
+                    data['DumpSMSAPassword'].append(principal)
 
         # new local groups logic
         lgroups = {

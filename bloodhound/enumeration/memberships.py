@@ -25,7 +25,6 @@
 import logging
 import queue
 import threading
-import calendar
 from bloodhound.ad.utils import ADUtils, AceResolver
 from bloodhound.ad.computer import ADComputer
 from bloodhound.ad.structures import LDAP_SID
@@ -78,48 +77,44 @@ class MembershipEnumerator(object):
         Resolve properties for user objects
         """
         props = user['Properties']
-        # print entry
-        # Is user enabled? Checked by seeing if the UAC flag 2 (ACCOUNT_DISABLED) is not set
-        props['enabled'] = ADUtils.get_entry_property(entry, 'userAccountControl', default=0) & 2 == 0
+        props.update(ADUtils.get_common_properties(entry))
+        uac = ADUtils.get_user_account_control(entry)
+        for flag in ('enabled', 'dontreqpreauth', 'pwdneverexpires', 'sensitive', 'smartcardrequired',
+                     'encryptedtextpwdallowed', 'usedeskeyonly', 'logonscriptenabled', 'lockedout',
+                     'passwordcantchange', 'passwordexpired', 'useraccountcontrol'):
+            props[flag] = uac[flag]
         props['lastlogon'] = ADUtils.win_timestamp_to_unix(
             ADUtils.get_entry_property(entry, 'lastLogon', default=-1, raw=True)
         )
         props['lastlogontimestamp'] = ADUtils.win_timestamp_to_unix(
             ADUtils.get_entry_property(entry, 'lastlogontimestamp', default=-1, raw=True)
         )
-        if props['lastlogontimestamp'] == 0:
-            props['lastlogontimestamp'] = -1
         props['pwdlastset'] = ADUtils.win_timestamp_to_unix(
             ADUtils.get_entry_property(entry, 'pwdLastSet', default=-1, raw=True)
         )
-        props['dontreqpreauth'] = ADUtils.get_entry_property(entry, 'userAccountControl', default=0) & 0x00400000 == 0x00400000
-        props['pwdneverexpires'] = ADUtils.get_entry_property(entry, 'userAccountControl', default=0) & 0x00010000 == 0x00010000
-        props['sensitive'] = ADUtils.get_entry_property(entry, 'userAccountControl', default=0) & 0x00100000 == 0x00100000
         props['serviceprincipalnames'] = ADUtils.get_entry_property(entry, 'servicePrincipalName', [])
         props['hasspn'] = len(props['serviceprincipalnames']) > 0
         props['displayname'] = ADUtils.get_entry_property(entry, 'displayName')
         props['email'] = ADUtils.get_entry_property(entry, 'mail')
         props['title'] = ADUtils.get_entry_property(entry, 'title')
         props['homedirectory'] = ADUtils.get_entry_property(entry, 'homeDirectory')
-        props['description'] = ADUtils.get_entry_property(entry, 'description')
         props['userpassword'] = ADUtils.ensure_string(ADUtils.get_entry_property(entry, 'userPassword'))
         props['admincount'] = ADUtils.get_entry_property(entry, 'adminCount', 0) == 1
         if len(ADUtils.get_entry_property(entry, 'msDS-AllowedToDelegateTo', [])) > 0:
             props['allowedtodelegate'] = ADUtils.get_entry_property(entry, 'msDS-AllowedToDelegateTo', [])
         props['sidhistory'] = [LDAP_SID(bsid).formatCanonical() for bsid in ADUtils.get_entry_property(entry, 'sIDHistory', [])]
-        # v4 props
-        whencreated = ADUtils.get_entry_property(entry, 'whencreated', default=0)
-        if isinstance(whencreated, int):
-            props['whencreated'] = whencreated
-        else:
-            props['whencreated'] = calendar.timegm(whencreated.timetuple())
+        props['supportedencryptiontypes'] = ADUtils.get_encryption_types(entry)
         props['unixpassword'] = ADUtils.ensure_string(ADUtils.get_entry_property(entry, 'unixuserpassword'))
         props['unicodepassword'] = ADUtils.ensure_string(ADUtils.get_entry_property(entry, 'unicodepwd'))
         props['logonscript'] = ADUtils.ensure_string(ADUtils.get_entry_property(entry, 'scriptpath'))
+        props['profilepath'] = ADUtils.ensure_string(ADUtils.get_entry_property(entry, 'profilePath'))
         props['samaccountname'] = ADUtils.ensure_string(ADUtils.get_entry_property(entry, 'sAMAccountName'))
-        # Non-default schema?
-        # props['sfupassword'] = ADUtils.ensure_string(ADUtils.get_entry_property(entry, 'msSFU30Password'))
-        props['sfupassword'] = None
+        props['sfupassword'] = ADUtils.ensure_string(ADUtils.get_entry_property(entry, 'msSFU30Password'))
+        object_class = ADUtils.get_entry_property(entry, 'objectClass', [])
+        if 'msDS-GroupManagedServiceAccount' in object_class:
+            props['gmsa'] = True
+        if 'msDS-ManagedServiceAccount' in object_class:
+            props['msa'] = True
 
     def enumerate_users(self, timestamp="", fileNamePrefix=""):
         if (fileNamePrefix != None):
@@ -149,6 +144,7 @@ class MembershipEnumerator(object):
             user = {
                 "AllowedToDelegate": [],
                 "ObjectIdentifier": ADUtils.get_entry_property(entry, 'objectSid'),
+                "DomainSID": self.addomain.domain_object.sid,
                 "PrimaryGroupSID": MembershipEnumerator.get_primary_membership(entry),
                 "ContainedBy": None,
                 "Properties": {
@@ -166,11 +162,14 @@ class MembershipEnumerator(object):
                 "HasSIDHistory": [],
                 "IsDeleted": ADUtils.get_entry_property(entry, 'isDeleted', default=False)
             }
+            user['UnconstrainedDelegation'] = user['Properties']['unconstraineddelegation']
 
             if with_properties:
                 MembershipEnumerator.add_user_properties(user, entry)
                 if 'allowedtodelegate' in user['Properties']:
                     delegatehosts_cache = []
+                    # Multiple SPNs can point to the same object, only add it once
+                    delegate_sids = set()
                     for host in user['Properties']['allowedtodelegate']:
                         try:
                             target = host.split('/')[1]
@@ -179,6 +178,9 @@ class MembershipEnumerator(object):
                             continue
                         try:
                             object_sid = self.addomain.computersidcache.get(target.lower())
+                            if object_sid in delegate_sids:
+                                continue
+                            delegate_sids.add(object_sid)
                             user['AllowedToDelegate'].append({
                                 'ObjectIdentifier': object_sid,
                                 'ObjectType': ADUtils.resolve_ad_entry(
@@ -192,6 +194,9 @@ class MembershipEnumerator(object):
                             object_entry = self.addomain.objectresolver.resolve_samname(object_sam + '*', allow_filter=True)
                             if object_entry:
                                 object_resolved = ADUtils.resolve_ad_entry(object_entry[0])
+                                if object_resolved['objectid'] in delegate_sids:
+                                    continue
+                                delegate_sids.add(object_resolved['objectid'])
                                 user['AllowedToDelegate'].append({
                                     'ObjectIdentifier': object_resolved['objectid'],
                                     'ObjectType': object_resolved['type'],
@@ -292,6 +297,7 @@ class MembershipEnumerator(object):
                 },
                 "ContainedBy": None,
                 "Members": [],
+                "HasSIDHistory": [],
                 "Aces": [],
                 "IsDeleted": ADUtils.get_entry_property(entry, 'isDeleted', default=False)
             }
@@ -299,14 +305,13 @@ class MembershipEnumerator(object):
                 # Prefix it with the domain
                 group['ObjectIdentifier'] = '%s-%s' % (self.addomain.domain.upper(), sid)
             if with_properties:
+                group['Properties'].update(ADUtils.get_common_properties(entry))
                 group['Properties']['admincount'] = ADUtils.get_entry_property(entry, 'adminCount', default=0) == 1
-                group['Properties']['description'] = ADUtils.get_entry_property(entry, 'description')
                 group['Properties']['samaccountname'] = ADUtils.get_entry_property(entry, 'sAMAccountName')
-                whencreated = ADUtils.get_entry_property(entry, 'whencreated', default=0)
-                if isinstance(whencreated, int):
-                    group['Properties']['whencreated'] = whencreated
-                else:
-                    group['Properties']['whencreated'] = calendar.timegm(whencreated.timetuple())
+                group['Properties']['groupscope'] = ADUtils.get_group_scope(entry)
+                group['Properties']['sidhistory'] = [LDAP_SID(bsid).formatCanonical() for bsid in ADUtils.get_entry_property(entry, 'sIDHistory', [])]
+                for historysid in group['Properties']['sidhistory']:
+                    group['HasSIDHistory'].append(self.aceresolver.resolve_sid(historysid))
 
             for member in entry['attributes']['member']:
                 resolved_member = self.get_membership(member)
@@ -463,12 +468,8 @@ class MembershipEnumerator(object):
             }
             
             if with_properties:
-                gpo["Properties"]["description"] = ADUtils.get_entry_property(entry, 'description', '')
-                whencreated = ADUtils.get_entry_property(entry, 'whencreated', default=0)
-                if isinstance(whencreated, int):
-                    gpo['Properties']['whencreated'] = whencreated
-                else:
-                    gpo['Properties']['whencreated'] = calendar.timegm(whencreated.timetuple())
+                gpo['Properties'].update(ADUtils.get_common_properties(entry))
+                gpo['Properties']['gpostatus'] = str(ADUtils.get_entry_property(entry, 'flags', default=0))
 
             # Create cache entry for links
             link_output = {
@@ -560,12 +561,7 @@ class MembershipEnumerator(object):
 
             
             if with_properties:
-                ou["Properties"]["description"] = ADUtils.get_entry_property(entry, 'description')
-                whencreated = ADUtils.get_entry_property(entry, 'whencreated', default=0)
-                if isinstance(whencreated, int):
-                    ou['Properties']['whencreated'] = whencreated
-                else:
-                    ou['Properties']['whencreated'] = calendar.timegm(whencreated.timetuple())
+                ou['Properties'].update(ADUtils.get_common_properties(entry))
             
             for childentry in self.addc.get_childobjects(ou["Properties"]["distinguishedname"]):
                 resolved_childentry = ADUtils.resolve_ad_entry(childentry)
@@ -673,9 +669,7 @@ class MembershipEnumerator(object):
 
             
             if with_properties:
-                container["Properties"]["description"] = ADUtils.get_entry_property(entry, 'description', '')
-                whencreated = ADUtils.get_entry_property(entry, 'whencreated', default=0)
-                container["Properties"]["whencreated"] =  calendar.timegm(whencreated.timetuple())
+                container['Properties'].update(ADUtils.get_common_properties(entry))
             
             for childentry in self.addc.get_childobjects(container["Properties"]["distinguishedname"]):
                 if ADUtils.is_filtered_container_child(ADUtils.get_entry_property(childentry, 'distinguishedName')):

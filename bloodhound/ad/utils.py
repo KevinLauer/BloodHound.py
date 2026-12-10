@@ -29,6 +29,7 @@ import dns
 from dns import resolver, reversename
 from bloodhound.ad.structures import LDAP_SID
 from bloodhound.ad.dumpntlm import DumpNtlm
+from bloodhound.ad.properties import common_properties, encryption_types, filetime_to_unix, group_scope, user_account_control_flags
 from impacket.dcerpc.v5 import transport, wkst
 
 """
@@ -108,7 +109,8 @@ class ADUtils(object):
         4: "2008 R2",
         5: "2012",
         6: "2012 R2",
-        7: "2016"
+        7: "2016",
+        8: "2025"
     }
 
     xml_sid_rex = re.compile('<UserId>(S-[0-9\\-]+)</UserId>')
@@ -381,12 +383,31 @@ class ADUtils(object):
     def win_timestamp_to_unix(seconds):
         """
         Convert Windows timestamp (100 ns since 1 Jan 1601) to
-        unix timestamp.
+        unix timestamp. Missing or invalid values are returned as -1.
         """
-        seconds = int(seconds)
-        if seconds == 0:
-            return 0
-        return int((seconds - 116444736000000000) / 10000000)
+        return filetime_to_unix(seconds)
+
+    @staticmethod
+    def get_common_properties(entry):
+        """
+        Get the properties that are collected for every object type
+        """
+        return common_properties(ADUtils.get_entry_property(entry, 'objectClass', []),
+                                 ADUtils.get_entry_property(entry, 'description'),
+                                 ADUtils.get_entry_property(entry, 'whenCreated'),
+                                 ADUtils.get_entry_property(entry, 'objectGUID'))
+
+    @staticmethod
+    def get_user_account_control(entry):
+        return user_account_control_flags(ADUtils.get_entry_property(entry, 'userAccountControl', default=0))
+
+    @staticmethod
+    def get_group_scope(entry):
+        return group_scope(ADUtils.get_entry_property(entry, 'groupType', default=0))
+
+    @staticmethod
+    def get_encryption_types(entry):
+        return encryption_types(ADUtils.get_entry_property(entry, 'msDS-SupportedEncryptionTypes'))
 
     @staticmethod
     def parse_task_xml(xml):

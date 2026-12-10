@@ -25,9 +25,9 @@
 import logging
 import codecs
 import json
-import calendar
 from bloodhound.ad.utils import ADUtils, AceResolver
 from bloodhound.ad.trusts import ADDomainTrust
+from bloodhound.ad.properties import nano_duration, to_int
 from bloodhound.enumeration.acls import parse_binary_acl
 from bloodhound.enumeration.metadata import meta, methods_value
 
@@ -96,9 +96,6 @@ class DomainEnumerator(object):
         except KeyError:
             functional_level = 'Unknown'
 
-        whencreated = ADUtils.get_entry_property(domain_object, 'whencreated', default=0)
-        if not isinstance(whencreated, int):
-            whencreated = calendar.timegm(whencreated.timetuple())
         domain = {
             "ObjectIdentifier": domain_object['attributes']['objectSid'],
             "Properties": {
@@ -106,22 +103,22 @@ class DomainEnumerator(object):
                 "domain": self.addomain.domain.upper(),
                 "domainsid": ADUtils.get_entry_property(domain_object, 'objectSid'),
                 "distinguishedname": ADUtils.get_entry_property(domain_object, 'distinguishedName').upper(),
-                "description": ADUtils.get_entry_property(domain_object, 'description', ''),
                 "functionallevel": functional_level,
                 "highvalue": True,
                 "isaclprotected": False,
                 "collected": True,
-                'whencreated': whencreated,
+                "dsheuristics": self.addc.get_ds_heuristics(),
                 "machineaccountquota": ADUtils.get_entry_property(domain_object, "ms-DS-MachineAccountQuota"),
                 "expirepasswordsonsmartcardonlyaccounts": ADUtils.get_entry_property(domain_object, "msDS-ExpirePasswordsOnSmartCardOnlyAccounts"),
                 "minpwdlength": ADUtils.get_entry_property(domain_object, "minPwdLength"),
                 "pwdproperties": ADUtils.get_entry_property(domain_object, "pwdProperties"),
                 "pwdhistorylength": ADUtils.get_entry_property(domain_object, "pwdHistoryLength"),
                 "lockoutthreshold": ADUtils.get_entry_property(domain_object, "lockoutThreshold"),
-                "minpwdage": str(ADUtils.get_entry_property(domain_object, "minPwdAge")),
-                "maxpwdage": str(ADUtils.get_entry_property(domain_object, "maxPwdAge")),
-                "lockoutduration": str(ADUtils.get_entry_property(domain_object, "lockoutDuration")),
-                "lockoutobservationwindow": str(ADUtils.get_entry_property(domain_object, "lockOutObservationWindow")),
+                "minpwdage": nano_duration(ADUtils.get_entry_property(domain_object, "minPwdAge", raw=True)),
+                "maxpwdage": nano_duration(ADUtils.get_entry_property(domain_object, "maxPwdAge", raw=True)),
+                "lockoutduration": nano_duration(ADUtils.get_entry_property(domain_object, "lockoutDuration", raw=True)),
+                # This one is not converted to a duration string by SharpHound
+                "lockoutobservationwindow": to_int(ADUtils.get_entry_property(domain_object, "lockOutObservationWindow", raw=True)),
             },
             "Trusts": [],
             "Aces": [],
@@ -137,6 +134,11 @@ class DomainEnumerator(object):
             },
             "IsDeleted": False,
         }
+        domain['Properties'].update(ADUtils.get_common_properties(domain_object))
+        for netbios_name, entry in self.addomain.nbdomains.items():
+            if entry is domain_object:
+                domain['Properties']['netbios'] = netbios_name
+
         if 'container' in collect:
             for childentry in self.addc.get_childobjects(ADUtils.get_entry_property(domain_object, 'distinguishedName')):
                 if ADUtils.is_filtered_container_child(ADUtils.get_entry_property(childentry, 'distinguishedName')):
