@@ -243,6 +243,27 @@ def common_properties(object_class, description, when_created, object_guid):
         props['objectguid'] = guid
     return props
 
+def flags_to_string(value, flags):
+    """
+    Convert a flags value to a string in the same way as .NET does for [Flags]
+    enums, for example "ReadProperty, WriteProperty". The flags are a list of
+    (name, value) pairs, sorted by value.
+    """
+    for name, flag in flags:
+        if value == flag:
+            return name
+    names = []
+    remaining = value
+    # Match the largest flags first, then output them in ascending order
+    for name, flag in reversed(flags):
+        if flag and remaining & flag == flag:
+            remaining &= ~flag
+            names.insert(0, name)
+    # Values that do not consist of known flags are formatted as a number
+    if remaining or not names:
+        return str(value)
+    return ', '.join(names)
+
 def strip_first_rdn(distinguished_name):
     """
     Get the DN of the parent object by removing the first RDN, taking

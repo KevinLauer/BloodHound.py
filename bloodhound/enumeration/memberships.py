@@ -28,7 +28,7 @@ import threading
 from bloodhound.ad.utils import ADUtils, AceResolver
 from bloodhound.ad.computer import ADComputer
 from bloodhound.ad.structures import LDAP_SID
-from bloodhound.enumeration.acls import AclEnumerator, parse_binary_acl, parse_allowed_principals
+from bloodhound.enumeration.acls import AclEnumerator, parse_binary_acl, parse_allowed_principals, get_owner_rights_properties
 from bloodhound.enumeration.outputworker import OutputWorker
 from bloodhound.enumeration.metadata import methods_value
 
@@ -755,6 +755,7 @@ class MembershipEnumerator(object):
         domain = ADUtils.ldap2domain(data['Properties']['distinguishedname'])
         # Parse aces
         data['Aces'] += self.aceresolver.resolve_aces(aces, domain)
+        data['Properties'].update(get_owner_rights_properties(data['Aces']))
         self.result_q.put(data)
 
     def write_default_groups(self):

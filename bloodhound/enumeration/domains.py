@@ -28,7 +28,7 @@ import json
 from bloodhound.ad.utils import ADUtils, AceResolver
 from bloodhound.ad.trusts import ADDomainTrust
 from bloodhound.ad.properties import nano_duration, to_int
-from bloodhound.enumeration.acls import parse_binary_acl
+from bloodhound.enumeration.acls import parse_binary_acl, get_owner_rights_properties
 from bloodhound.enumeration.metadata import meta, methods_value
 
 class DomainEnumerator(object):
@@ -156,6 +156,7 @@ class DomainEnumerator(object):
             resolver = AceResolver(self.addomain, self.addomain.objectresolver)
             _, aces = parse_binary_acl(domain, 'domain', ADUtils.get_entry_property(domain_object, 'nTSecurityDescriptor'), self.addc.objecttype_guid_map)
             domain['Aces'] = resolver.resolve_aces(aces)
+            domain['Properties'].update(get_owner_rights_properties(domain['Aces']))
 
         if 'trusts' in collect:
             num_entries = 0

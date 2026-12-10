@@ -512,8 +512,12 @@ class AceResolver(object):
         for ace in aces:
             out = {
                 'RightName': ace['rightname'],
-                'IsInherited': ace['inherited']
+                'IsInherited': ace['inherited'],
+                'InheritanceHash': ace['inheritancehash'],
+                # Rights granted to OWNER RIGHTS apply to the owner of the object
+                'IsPermissionForOwnerRightsSid': ace['sid'] == 'S-1-3-4' and ace['rightname'] != 'Owns',
             }
+            out['IsInheritedPermissionForOwnerRightsSid'] = out['IsPermissionForOwnerRightsSid'] and ace['inherited']
             # Is it a well-known sid?
             if ace['sid'] in ADUtils.WELLKNOWN_SIDS:
                 out['PrincipalSID'] = self.addomain.get_wellknown_identifier(ace['sid'], domain)

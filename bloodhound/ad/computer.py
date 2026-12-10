@@ -32,7 +32,7 @@ from impacket.dcerpc.v5.ndr import NULL
 from impacket.dcerpc.v5.dtypes import RPC_SID, MAXIMUM_ALLOWED
 from impacket.nmb import NetBIOSTimeout, NetBIOSError
 from bloodhound.ad.utils import ADUtils, AceResolver
-from bloodhound.enumeration.acls import parse_binary_acl, parse_allowed_principals
+from bloodhound.enumeration.acls import parse_binary_acl, parse_allowed_principals, get_owner_rights_properties
 from bloodhound.ad.structures import LDAP_SID
 from impacket.smb3 import SMB3
 from impacket.smb import SMB
@@ -300,6 +300,7 @@ class ADComputer(object):
                                        self.addc.objecttype_guid_map)
             # Parse aces
             data['Aces'] = self.aceresolver.resolve_aces(aces)
+            data['Properties'].update(get_owner_rights_properties(data['Aces']))
 
         return data
 
