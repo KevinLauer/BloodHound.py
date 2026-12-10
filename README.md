@@ -50,6 +50,9 @@ If you want to restrict collection, specify the `--collectionmethod` parameter, 
 - *UserRights* - Collects which principals are allowed to log on with RDP (SeRemoteInteractiveLogonRight) on computers
 - *CARegistry* - Collects the configuration of Enterprise CAs from the registry of the CA servers, and checks their web enrollment endpoints for NTLM authentication. This also collects the AD Certificate Services objects
 - *DCOnly* - Runs all collection methods that can be queried from the DC only, no connection to member hosts/servers needed. This is equal to Group,Acl,Trusts,ObjectProps,Container,CertServices,Site,GPOLocalGroup
+- *ComputerOnly* - Runs all collection methods that connect to computers: LocalAdmin,RDP,DCOM,PSRemote,Session,UserRights,CARegistry,DCRegistry,WebClientService,SmbInfo,NTLMRegistry
+- *LocalGroup* - Collects all local groups, equal to LocalAdmin,RDP,DCOM,PSRemote
+- *None* - Collects nothing
 - *Session* - Performs session collection
 - *Acl* - Performs ACL collection
 - *Trusts* - Performs domain trust enumeration
@@ -59,6 +62,8 @@ If you want to restrict collection, specify the `--collectionmethod` parameter, 
 - *Experimental* - Connects to individual hosts to enumerate services and scheduled tasks that may have stored credentials
 
 Multiple collectionmethods should be separated by a comma, for example: `-c Group,LocalAdmin`
+
+With `--stealth`, the collection methods that connect to many computers or require admin rights (LoggedOn, the local group methods and the registry methods) are not run. If local groups were requested, they are collected from the GPOs instead (GPOLocalGroup).
 
 You can override some of the automatic detection options, such as the hostname of the primary Domain Controller if you want to use a different Domain Controller with `-dc`, or specify your own Global Catalog with `-gc`.
 

@@ -122,54 +122,47 @@ class BloodHound(object):
         minutes, seconds = divmod(int(end_time-start_time),60)
         logging.info('Done in %02dM %02dS' % (minutes, seconds))
 
-def resolve_collection_methods(methods):
+def resolve_collection_methods(methods, stealth=False):
     """
     Convert methods (string) to list of validated methods to resolve
     """
-    valid_methods = ['group', 'localadmin', 'session', 'trusts', 'default', 'all', 'loggedon',
-                     'objectprops', 'experimental', 'acl', 'dcom', 'rdp', 'psremote', 'dconly',
-                     'container', 'certservices', 'site', 'gpolocalgroup', 'dcregistry', 'ldapservices',
-                     'ntlmregistry', 'smbinfo', 'webclientservice', 'userrights', 'caregistry']
-    default_methods = ['group', 'localadmin', 'session', 'trusts']
-    # Similar to SharpHound, All is not really all, it excludes loggedon
-    all_methods = ['group', 'localadmin', 'session', 'trusts', 'objectprops', 'acl', 'dcom', 'rdp', 'psremote', 'container', 'certservices', 'site', 'gpolocalgroup',
-                   'dcregistry', 'ldapservices', 'ntlmregistry', 'smbinfo', 'webclientservice', 'userrights', 'caregistry']
-    # DC only, does not collect to computers
-    dconly_methods = ['group', 'trusts', 'objectprops', 'acl', 'container', 'certservices', 'site', 'gpolocalgroup']
-    if ',' in methods:
-        method_list = [method.lower() for method in methods.split(',')]
-        validated_methods = []
-        for method in method_list:
-            if method not in valid_methods:
-                logging.error('Invalid collection method specified: %s', method)
-                return False
-
-            if method == 'default':
-                validated_methods += default_methods
-            elif method == 'all':
-                validated_methods += all_methods
-            elif method == 'dconly':
-                validated_methods += dconly_methods
-            else:
-                validated_methods.append(method)
-        return set(validated_methods)
-    else:
-        validated_methods = []
-        # It is only one
-        method = methods.lower()
-        if method in valid_methods:
-            if method == 'default':
-                validated_methods += default_methods
-            elif method == 'all':
-                validated_methods += all_methods
-            elif method == 'dconly':
-                validated_methods += dconly_methods
-            else:
-                validated_methods.append(method)
-            return set(validated_methods)
+    valid_methods = ['group', 'localadmin', 'session', 'trusts', 'loggedon', 'objectprops', 'experimental', 'acl',
+                     'dcom', 'rdp', 'psremote', 'container', 'certservices', 'site', 'gpolocalgroup', 'dcregistry',
+                     'ldapservices', 'ntlmregistry', 'smbinfo', 'webclientservice', 'userrights', 'caregistry']
+    method_groups = {
+        'default': ['group', 'localadmin', 'session', 'trusts'],
+        # Similar to SharpHound, All is not really all, it excludes loggedon
+        'all': ['group', 'localadmin', 'session', 'trusts', 'objectprops', 'acl', 'dcom', 'rdp', 'psremote', 'container',
+                'certservices', 'site', 'gpolocalgroup', 'dcregistry', 'ldapservices', 'ntlmregistry', 'smbinfo',
+                'webclientservice', 'userrights', 'caregistry'],
+        # DC only, does not collect to computers
+        'dconly': ['group', 'trusts', 'objectprops', 'acl', 'container', 'certservices', 'site', 'gpolocalgroup'],
+        # Only the methods that connect to computers
+        'computeronly': ['localadmin', 'rdp', 'dcom', 'psremote', 'session', 'userrights', 'caregistry', 'dcregistry',
+                         'webclientservice', 'smbinfo', 'ntlmregistry'],
+        'localgroup': ['localadmin', 'rdp', 'dcom', 'psremote'],
+        'none': [],
+    }
+    validated_methods = set()
+    for method in methods.lower().split(','):
+        if method in method_groups:
+            validated_methods.update(method_groups[method])
+        elif method in valid_methods:
+            validated_methods.add(method)
         else:
             logging.error('Invalid collection method specified: %s', method)
             return False
+    if stealth:
+        # Like SharpHound, skip the methods that connect to many computers or need admin rights,
+        # and use the local groups from GPOs instead of collecting them on the computers
+        removed = validated_methods.intersection(['loggedon', 'localadmin', 'rdp', 'dcom', 'psremote',
+                                                  'caregistry', 'dcregistry', 'ntlmregistry'])
+        if removed:
+            logging.info('Stealth collection: not collecting %s', ', '.join(sorted(removed)))
+            validated_methods -= removed
+            if removed.intersection(method_groups['localgroup']):
+                validated_methods.add('gpolocalgroup')
+    return validated_methods
 
 def main():
 #    logging.basicConfig(stream=sys.stderr, level=logging.INFO)
@@ -193,8 +186,13 @@ def main():
                              'Trusts, Default (all previous), DCOnly (no computer connections), DCOM, RDP,'
                              'PSRemote, LoggedOn, Container, ObjectProps, ACL, CertServices, Site, GPOLocalGroup, '
                              'DCRegistry, LdapServices, NTLMRegistry, SmbInfo, WebClientService, '
-                             'UserRights, CARegistry, All (all except LoggedOn). '
+                             'UserRights, CARegistry, ComputerOnly (only methods that connect to computers), '
+                             'LocalGroup (LocalAdmin, RDP, DCOM and PSRemote), None, All (all except LoggedOn). '
                              'You can specify more than one by separating them with a comma. (default: Default)')
+    parser.add_argument('--stealth',
+                        action='store_true',
+                        help='Do not run the collection methods that connect to many computers or require admin rights '
+                             '(LoggedOn, local groups and registry methods). Local groups are collected from GPOs instead.')
     parser.add_argument('-d',
                         '--domain',
                         action='store',
@@ -332,8 +330,8 @@ def main():
 
     ad = AD(auth=auth, domain=args.domain, nameserver=args.nameserver, dns_tcp=args.dns_tcp, dns_timeout=args.dns_timeout, use_ldaps=args.use_ldaps)
     # Resolve collection methods
-    collect = resolve_collection_methods(args.collectionmethod)
-    if not collect:
+    collect = resolve_collection_methods(args.collectionmethod, args.stealth)
+    if collect is False:
         return
     logging.debug('Resolved collection methods: %s', ', '.join(list(collect)))
 
