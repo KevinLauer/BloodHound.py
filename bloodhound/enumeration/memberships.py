@@ -651,6 +651,7 @@ class MembershipEnumerator(object):
         if acl and not self.disable_pooling:
             self.aclenumerator.init_pool()
 
+        configuration_nc = self.addc.get_configuration_naming_context().upper()
         for entry in entries:
             if ADUtils.is_filtered_container(ADUtils.get_entry_property(entry, 'distinguishedName')):
                 continue
@@ -661,13 +662,20 @@ class MembershipEnumerator(object):
                 #Somehow we found an container without a guid?
                 logging.warning('Could not determine GUID for container %s', entry['attributes']['distinguishedName'])
                 continue
+            distinguishedname = ADUtils.get_entry_property(entry, 'distinguishedName').upper()
+            # The configuration partition is shared by the forest and belongs to the forest root domain
+            in_configuration = distinguishedname.endswith(configuration_nc)
+            if in_configuration:
+                domain, domainsid = self.addc.get_forest_root()
+            else:
+                domain, domainsid = self.addomain.domain.upper(), self.addomain.domain_object.sid
             container = {
                 "ObjectIdentifier": guid,
                 "Properties": {
-                    "domain": self.addomain.domain.upper(),
-                    "name": '%s@%s' % (ADUtils.get_entry_property(entry, 'name').upper(), self.addomain.domain.upper()),
-                    "distinguishedname": ADUtils.get_entry_property(entry, 'distinguishedName').upper(),
-                    "domainsid": self.addomain.domain_object.sid,
+                    "domain": domain,
+                    "name": '%s@%s' % (ADUtils.get_entry_property(entry, 'name').upper(), domain),
+                    "distinguishedname": distinguishedname,
+                    "domainsid": domainsid,
                     "highvalue": False,
                 },
                 "IsDeleted": False,
@@ -681,18 +689,21 @@ class MembershipEnumerator(object):
             if with_properties:
                 container['Properties'].update(ADUtils.get_common_properties(entry))
             
-            for childentry in self.addc.get_childobjects(container["Properties"]["distinguishedname"]):
-                if ADUtils.is_filtered_container_child(ADUtils.get_entry_property(childentry, 'distinguishedName')):
-                    continue
-                resolved_childentry = ADUtils.resolve_ad_entry(childentry)
-                # Skip children with empty ID because it breaks ingestion
-                if not resolved_childentry['objectid']:
-                    continue
-                childobject = {
-                    "ObjectIdentifier":resolved_childentry['objectid'],
-                    "ObjectType":resolved_childentry['type']
-                }
-                container["ChildObjects"].append(childobject)
+            # Child objects are not resolved in the configuration partition, since it can contain many
+            # containers and the objects in it are linked through ContainedBy
+            if not in_configuration:
+                for childentry in self.addc.get_childobjects(distinguishedname):
+                    if ADUtils.is_filtered_container_child(ADUtils.get_entry_property(childentry, 'distinguishedName')):
+                        continue
+                    resolved_childentry = ADUtils.resolve_ad_entry(childentry)
+                    # Skip children with empty ID because it breaks ingestion
+                    if not resolved_childentry['objectid']:
+                        continue
+                    childobject = {
+                        "ObjectIdentifier":resolved_childentry['objectid'],
+                        "ObjectType":resolved_childentry['type']
+                    }
+                    container["ChildObjects"].append(childobject)
             
             # Create cache entry for links
             link_output = {
@@ -744,8 +755,11 @@ class MembershipEnumerator(object):
         Process ACLs that resulted from parsing with cstruct
         """
         data, aces = result
+        # Well-known principals are prefixed with the domain of the object, which is the
+        # forest root domain for objects in the configuration partition
+        domain = ADUtils.ldap2domain(data['Properties']['distinguishedname'])
         # Parse aces
-        data['Aces'] += self.aceresolver.resolve_aces(aces)
+        data['Aces'] += self.aceresolver.resolve_aces(aces, domain)
         self.result_q.put(data)
 
     def write_default_groups(self):
@@ -765,6 +779,7 @@ class MembershipEnumerator(object):
             "ObjectIdentifier": self.addomain.get_wellknown_identifier('S-1-5-9', collected=True),
             "Properties": {
                 "domain": rootdomain.upper(),
+                "domainsid": self.addc.get_forest_root()[1],
                 "name": "ENTERPRISE DOMAIN CONTROLLERS@%s" % rootdomain,
             },
             "Members": [],

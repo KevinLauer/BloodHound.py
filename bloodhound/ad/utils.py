@@ -329,7 +329,9 @@ class ADUtils(object):
                 object_class = ADUtils.get_entry_property(entry, 'objectClass', [])
                 if 'organizationalUnit' in object_class:
                     resolved['type'] = 'OU'
-                elif 'container' in object_class or 'builtinDomain' in object_class:
+                elif 'configuration' in object_class:
+                    resolved['type'] = 'Configuration'
+                elif any(container_class in object_class for container_class in ('container', 'builtinDomain', 'sitesContainer', 'msPKI-Enterprise-Oid')):
                     resolved['type'] = 'Container'
                 else:
                     resolved['type'] = 'Base'
@@ -505,7 +507,7 @@ class AceResolver(object):
         self.addomain = addomain
         self.resolver = resolver
 
-    def resolve_aces(self, aces):
+    def resolve_aces(self, aces, domain=None):
         aces_out = []
         for ace in aces:
             out = {
@@ -514,7 +516,7 @@ class AceResolver(object):
             }
             # Is it a well-known sid?
             if ace['sid'] in ADUtils.WELLKNOWN_SIDS:
-                out['PrincipalSID'] = self.addomain.get_wellknown_identifier(ace['sid'])
+                out['PrincipalSID'] = self.addomain.get_wellknown_identifier(ace['sid'], domain)
                 out['PrincipalType'] = ADUtils.WELLKNOWN_SIDS[ace['sid']][1].capitalize()
             else:
                 try:

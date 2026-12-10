@@ -98,6 +98,7 @@ class DomainEnumerator(object):
 
         domain = {
             "ObjectIdentifier": domain_object['attributes']['objectSid'],
+            "ForestRootIdentifier": self.addc.get_forest_root()[1],
             "ContainedBy": None,
             "Properties": {
                 "name": self.addomain.domain.upper(),

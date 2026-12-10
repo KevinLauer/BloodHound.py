@@ -34,6 +34,10 @@ GPOS_FILTER = '(&(objectcategory=groupPolicyContainer)(flags=*))'
 OUS_FILTER = '(objectCategory=organizationalUnit)'
 CONTAINERS_FILTER = '(&(!(objectClass=groupPolicyContainer))(objectClass=container))'
 BUILTIN_DOMAINS_FILTER = '(objectClass=builtinDomain)'
+# Containers in the configuration partition, including the partition itself,
+# the sites container and the PKI OID container
+CONFIGURATION_CONTAINERS_FILTER = ('(|(objectClass=configuration)(objectClass=sitesContainer)'
+                                   '(&(objectClass=msPKI-Enterprise-Oid)(cn=OID))' + CONTAINERS_FILTER + ')')
 
 # Direct children of a container that are linked as ChildObjects
 CONTAINER_CHILD_FILTER = (

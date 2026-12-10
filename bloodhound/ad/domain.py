@@ -37,9 +37,11 @@ from ldap3.core.exceptions import LDAPKeyError, LDAPAttributeError, LDAPCursorEr
 from ldap3.protocol.microsoft import security_descriptor_control
 from bloodhound.ad.utils import ADUtils, DNSCache, SidCache, SamCache, CollectionException
 from bloodhound.ad.computer import ADComputer
+from bloodhound.ad.structures import LDAP_SID
 from bloodhound.ad.properties import strip_first_rdn
 from bloodhound.ad.queries import (
     BUILTIN_DOMAINS_FILTER,
+    CONFIGURATION_CONTAINERS_FILTER,
     CHILD_ATTRIBUTES,
     COMPUTER_BASE_ATTRIBUTES,
     CONTAINER_BASE_ATTRIBUTES,
@@ -73,6 +75,8 @@ class ADDC(ADComputer):
         self.gcldap = None
         # Initialize GUID map
         self.objecttype_guid_map = dict()
+        # Name and SID of the forest root domain
+        self.forest_root = None
 
     def ldap_connect(self, protocol=None, resolver=False):
         """
@@ -517,7 +521,12 @@ class ADDC(ADComputer):
                                       properties,
                                       generator=True,
                                       query_sd=acl)
-        return itertools.chain(entries, builtin_entries)
+        configuration_entries = self.search(CONFIGURATION_CONTAINERS_FILTER,
+                                            properties,
+                                            generator=True,
+                                            query_sd=acl,
+                                            search_base=self.get_configuration_naming_context())
+        return itertools.chain(entries, builtin_entries, configuration_entries)
 
     def get_users(self, include_properties=False, acl=False):
 
@@ -670,6 +679,31 @@ class ADDC(ADComputer):
 
     def get_root_domain(self):
         return ADUtils.ldap2domain(self.ldap.server.info.other['configurationNamingContext'][0])
+
+    def get_forest_root(self):
+        """
+        Get the name and SID of the forest root domain. If this is not the current domain,
+        the SID is looked up in the Global Catalog, or else taken from the trust with the root domain.
+        """
+        if self.forest_root is not None:
+            return self.forest_root
+        root_dn = self.ldap.server.info.other['rootDomainNamingContext'][0]
+        root_name = ADUtils.ldap2domain(root_dn).upper()
+        root_sid = None
+        if root_dn.lower() == self.ad.baseDN.lower():
+            root_sid = self.ad.domain_object.sid
+        else:
+            if self.gcldap or self.gc_connect():
+                entry = self.ldap_get_single(root_dn, attributes=['objectSid'], use_gc=True)
+                root_sid = ADUtils.get_entry_property(entry, 'objectSid')
+            if not root_sid:
+                for entry in self.get_trusts():
+                    if ADUtils.get_entry_property(entry, 'name', '').upper() == root_name:
+                        root_sid = LDAP_SID(ADUtils.get_entry_property(entry, 'securityIdentifier')).formatCanonical()
+            if not root_sid:
+                logging.warning('Could not determine the SID of the forest root domain %s', root_name)
+        self.forest_root = (root_name, root_sid)
+        return self.forest_root
 
 
 """
@@ -883,6 +917,9 @@ class AD(object):
             linkentry = self.dncache[distinguishedname.upper()]
         except KeyError:
             use_gc = ADUtils.ldap2domain(distinguishedname).lower() != self.domain.lower()
+            # The configuration partition is replicated to every DC
+            if ',CN=CONFIGURATION,DC=' in distinguishedname.upper():
+                use_gc = False
             qobject = self.objectresolver.resolve_distinguishedname(distinguishedname, use_gc=use_gc)
             if qobject is None:
                 return None
