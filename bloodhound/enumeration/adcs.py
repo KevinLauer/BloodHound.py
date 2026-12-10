@@ -30,6 +30,8 @@ from pyasn1.codec.der import decoder
 from pyasn1.error import PyAsn1Error
 from pyasn1_modules import rfc5280
 from bloodhound.ad.utils import ADUtils
+from bloodhound.ad.computer import ADComputer
+from bloodhound.ad.caregistry import get_ca_registry_data, get_enrollment_endpoints
 from bloodhound.ad.properties import flags_to_string
 from bloodhound.enumeration.configuration import ConfigurationEnumerator
 
@@ -226,8 +228,36 @@ class ADCSEnumerator(ConfigurationEnumerator):
                 else:
                     props['unresolvedpublishedtemplates'].append(template_name)
             data['HostingComputer'] = self.get_hosting_computer(props['dnshostname'])
+            if 'caregistry' in self.collect:
+                self.add_ca_server_data(data, template_ids)
             enterprise_cas.append(data)
         return enterprise_cas
+
+    def add_ca_server_data(self, data, templates):
+        """
+        Add the configuration of the CA that is read from the CA server itself:
+        the registry and the web enrollment endpoints
+        """
+        props = data['Properties']
+        computer = ADComputer(hostname=props['dnshostname'], ad=self.addomain, addc=self.addc, objectsid=data['HostingComputer'])
+        if not computer.try_connect():
+            # The registry values are reported as not collected
+            computer.permanentfailure = True
+        # On DCs the local groups are the domain groups
+        is_dc = any(ADUtils.get_entry_property(dc, 'objectSid') == data['HostingComputer'] for dc in self.addc.get_domain_controllers())
+        machine_sid = None if is_dc or computer.permanentfailure else computer.rpc_get_machine_sid()
+        registry_data = get_ca_registry_data(computer, props['caname'], is_dc, machine_sid, templates)
+        computer.rpc_close()
+        data['CARegistryData'] = registry_data
+        props['casecuritycollected'] = registry_data['CASecurity']['Collected']
+        props['enrollmentagentrestrictionscollected'] = registry_data['EnrollmentAgentRestrictions']['Collected']
+        props['isuserspecifiessanenabledcollected'] = registry_data['IsUserSpecifiesSanEnabled']['Collected']
+        props['roleseparationenabledcollected'] = registry_data['RoleSeparationEnabled']['Collected']
+        props['disabledextensionscollected'] = registry_data['DisabledExtensions']['Collected']
+        props['rpcencryptioncollected'] = registry_data['RPCEncryptionEnforced']['Collected']
+        data['HttpEnrollmentEndpoints'] = []
+        if computer.addr:
+            data['HttpEnrollmentEndpoints'] = get_enrollment_endpoints(self.addomain.auth, computer.addr, props['dnshostname'], props['caname'])
 
     def get_cert_templates(self, base):
         templates = []

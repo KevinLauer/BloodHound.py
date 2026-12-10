@@ -48,6 +48,7 @@ If you want to restrict collection, specify the `--collectionmethod` parameter, 
 - *SmbInfo* - Checks if computers require SMB signing
 - *WebClientService* - Checks if the WebClient service is running on computers
 - *UserRights* - Collects which principals are allowed to log on with RDP (SeRemoteInteractiveLogonRight) on computers
+- *CARegistry* - Collects the configuration of Enterprise CAs from the registry of the CA servers, and checks their web enrollment endpoints for NTLM authentication. This also collects the AD Certificate Services objects
 - *DCOnly* - Runs all collection methods that can be queried from the DC only, no connection to member hosts/servers needed. This is equal to Group,Acl,Trusts,ObjectProps,Container,CertServices,Site,GPOLocalGroup
 - *Session* - Performs session collection
 - *Acl* - Performs ACL collection

@@ -98,7 +98,7 @@ class BloodHound(object):
             # We need to know which computers to query regardless
             # We also need the domains to have a mapping from NETBIOS -> FQDN for local admins
             self.pdc.prefetch_info('objectprops' in collect, 'acl' in collect, cache_computers=True)
-        elif 'trusts' in collect or 'certservices' in collect or 'site' in collect:
+        elif 'trusts' in collect or 'certservices' in collect or 'caregistry' in collect or 'site' in collect:
             # Prefetch domains
             self.pdc.get_domains('acl' in collect)
         if 'trusts' in collect or 'acl' in collect or 'objectprops' in collect or 'gpolocalgroup' in collect:
@@ -111,7 +111,7 @@ class BloodHound(object):
             have_gc = len(self.ad.gcs()) > 0
             computer_enum = ComputerEnumerator(self.ad, self.pdc, collect, do_gc_lookup=have_gc, computerfile=computerfile, exclude_dcs=exclude_dcs)
             computer_enum.enumerate_computers(self.ad.computers, num_workers=num_workers, timestamp=timestamp, fileNamePrefix=fileNamePrefix)
-        if 'certservices' in collect:
+        if 'certservices' in collect or 'caregistry' in collect:
             adcs_enum = ADCSEnumerator(self.ad, self.pdc, collect)
             adcs_enum.enumerate_adcs(timestamp=timestamp, fileNamePrefix=fileNamePrefix)
         if 'site' in collect:
@@ -129,11 +129,11 @@ def resolve_collection_methods(methods):
     valid_methods = ['group', 'localadmin', 'session', 'trusts', 'default', 'all', 'loggedon',
                      'objectprops', 'experimental', 'acl', 'dcom', 'rdp', 'psremote', 'dconly',
                      'container', 'certservices', 'site', 'gpolocalgroup', 'dcregistry', 'ldapservices',
-                     'ntlmregistry', 'smbinfo', 'webclientservice', 'userrights']
+                     'ntlmregistry', 'smbinfo', 'webclientservice', 'userrights', 'caregistry']
     default_methods = ['group', 'localadmin', 'session', 'trusts']
     # Similar to SharpHound, All is not really all, it excludes loggedon
     all_methods = ['group', 'localadmin', 'session', 'trusts', 'objectprops', 'acl', 'dcom', 'rdp', 'psremote', 'container', 'certservices', 'site', 'gpolocalgroup',
-                   'dcregistry', 'ldapservices', 'ntlmregistry', 'smbinfo', 'webclientservice', 'userrights']
+                   'dcregistry', 'ldapservices', 'ntlmregistry', 'smbinfo', 'webclientservice', 'userrights', 'caregistry']
     # DC only, does not collect to computers
     dconly_methods = ['group', 'trusts', 'objectprops', 'acl', 'container', 'certservices', 'site', 'gpolocalgroup']
     if ',' in methods:
@@ -193,7 +193,7 @@ def main():
                              'Trusts, Default (all previous), DCOnly (no computer connections), DCOM, RDP,'
                              'PSRemote, LoggedOn, Container, ObjectProps, ACL, CertServices, Site, GPOLocalGroup, '
                              'DCRegistry, LdapServices, NTLMRegistry, SmbInfo, WebClientService, '
-                             'UserRights, All (all except LoggedOn). '
+                             'UserRights, CARegistry, All (all except LoggedOn). '
                              'You can specify more than one by separating them with a comma. (default: Default)')
     parser.add_argument('-d',
                         '--domain',

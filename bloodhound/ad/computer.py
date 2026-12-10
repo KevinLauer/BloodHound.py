@@ -456,6 +456,23 @@ class ADComputer(object):
         results.append({'ObjectIdentifier': objectid, 'ObjectType': 'ADLocalGroup'})
         local_names.append({'ObjectId': objectid, 'PrincipalName': name})
 
+    def rpc_get_machine_sid(self):
+        """
+        Get the SID of the accounts of the computer itself with LSA
+        """
+        dce = self.dce_rpc_connect(r'ncacn_np:%s[\PIPE\lsarpc]' % self.addr, lsat.MSRPC_UUID_LSAT)
+        if dce is None:
+            return None
+        try:
+            policy = lsad.hLsarOpenPolicy2(dce, lsad.POLICY_VIEW_LOCAL_INFORMATION | MAXIMUM_ALLOWED)['PolicyHandle']
+            resp = lsad.hLsarQueryInformationPolicy2(dce, policy, lsad.POLICY_INFORMATION_CLASS.PolicyLocalAccountDomainInformation)
+            return resp['PolicyInformation']['PolicyLocalAccountDomainInfo']['DomainSid'].formatCanonical()
+        except DCERPCException as e:
+            logging.debug('Could not get the local domain SID of %s: %s', self.hostname, e)
+            return None
+        finally:
+            dce.disconnect()
+
     def rpc_get_user_rights(self, is_dc):
         """
         Get the principals that are allowed to log on with RDP (SeRemoteInteractiveLogonRight)
