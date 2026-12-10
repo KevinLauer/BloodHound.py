@@ -44,7 +44,8 @@ class ADDomainTrust(object):
 
     # Domain trust direction
     # From: https://msdn.microsoft.com/en-us/library/cc223768.aspx
-    trust_directions = {'INBOUND':0x01,
+    trust_directions = {'DISABLED':0x00,
+                        'INBOUND':0x01,
                         'OUTBOUND':0x02,
                         'BIDIRECTIONAL':0x03}
 
@@ -83,25 +84,20 @@ class ADDomainTrust(object):
         return self.flags & self.trust_flags[flag] == self.trust_flags[flag]
 
     def to_output(self):
-        trusttype = 'Unknown'
-        is_transitive = False
-        sid_filtering = True
-
         if self.has_flag('WITHIN_FOREST'):
             trusttype = 'ParentChild'
-            is_transitive = True
-            sid_filtering = self.has_flag('QUARANTINED_DOMAIN')
         elif self.has_flag('FOREST_TRANSITIVE'):
             trusttype = 'Forest'
-            is_transitive = True
-            # SID filtering is disabled if this flag is set
-            sid_filtering = not self.has_flag('TREAT_AS_EXTERNAL')
-        elif self.has_flag('TREAT_AS_EXTERNAL') or self.has_flag('CROSS_ORGANIZATION'):
-            trusttype = 'External'
-            is_transitive = False
-            sid_filtering = True
         else:
-            is_transitive = not self.has_flag('NON_TRANSITIVE')
+            trusttype = 'External'
+
+        # SID filtering is enabled for quarantined domains and for forest trusts, unless it
+        # was relaxed with TREAT_AS_EXTERNAL
+        sid_filtering = self.has_flag('QUARANTINED_DOMAIN') or \
+                        (self.has_flag('FOREST_TRANSITIVE') and not self.has_flag('TREAT_AS_EXTERNAL'))
+        # TGT delegation is always allowed within the forest, and across forests if explicitly enabled
+        tgt_delegation = not self.has_flag('QUARANTINED_DOMAIN') and \
+                         (self.has_flag('WITHIN_FOREST') or self.has_flag('CROSS_ORGANIZATION_ENABLE_TGT_DELEGATION'))
 
         # Make sure this is an int
         trust_direction = self.direction_map.get(int(self.direction))
@@ -109,9 +105,11 @@ class ADDomainTrust(object):
         out = {
             "TargetDomainName": self.destination_domain.upper(),
             "TargetDomainSid": self.domainsid,
-            "IsTransitive": is_transitive,
+            "IsTransitive": not self.has_flag('NON_TRANSITIVE'),
             "TrustDirection": trust_direction,
             "TrustType": trusttype,
-            "SidFilteringEnabled": sid_filtering
+            "SidFilteringEnabled": sid_filtering,
+            "TGTDelegationEnabled": tgt_delegation,
+            "TrustAttributes": self.flags
         }
         return out
