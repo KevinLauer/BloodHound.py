@@ -66,6 +66,8 @@ Multiple collectionmethods should be separated by a comma, for example: `-c Grou
 
 With `--stealth`, the collection methods that connect to many computers or require admin rights (LoggedOn, the local group methods and the registry methods) are not run. If local groups were requested, they are collected from the GPOs instead (GPOLocalGroup).
 
+The collection of users, groups, computers, OUs, GPOs and containers can be limited with `--ldapfilter`, which is added to the LDAP queries, and with `--distinguishedname`, which sets the search base of the queries.
+
 You can override some of the automatic detection options, such as the hostname of the primary Domain Controller if you want to use a different Domain Controller with `-dc`, or specify your own Global Catalog with `-gc`.
 
 ## Limitations

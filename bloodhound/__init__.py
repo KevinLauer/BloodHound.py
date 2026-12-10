@@ -271,6 +271,12 @@ def main():
     coopts.add_argument('--zip',
                         action='store_true',
                         help='Compress the JSON output files into a zip archive')
+    coopts.add_argument('--ldapfilter',
+                        action='store',
+                        help='LDAP filter that is added to the queries for users, groups, computers, OUs, GPOs and containers')
+    coopts.add_argument('--distinguishedname',
+                        action='store',
+                        help='Only collect users, groups, computers, OUs, GPOs and containers below this DN')
     coopts.add_argument('--computerfile',
                         action='store',
                         help='File containing computer FQDNs to use as allowlist for any computer based methods')
@@ -329,6 +335,11 @@ def main():
             auth = ADAuthentication(username=args.username, password=args.password, domain=args.domain, auth_method=args.auth_method, ldaps_legacy_tls=args.ldaps_legacy_tls)
 
     ad = AD(auth=auth, domain=args.domain, nameserver=args.nameserver, dns_tcp=args.dns_tcp, dns_timeout=args.dns_timeout, use_ldaps=args.use_ldaps)
+    if args.ldapfilter:
+        # The filter is added to other filters, so it needs to be enclosed in parentheses
+        ad.ldap_filter = args.ldapfilter if args.ldapfilter.startswith('(') else '(%s)' % args.ldapfilter
+    if args.distinguishedname:
+        ad.search_base = args.distinguishedname
     # Resolve collection methods
     collect = resolve_collection_methods(args.collectionmethod, args.stealth)
     if collect is False:

@@ -469,16 +469,27 @@ class ADDC(ADComputer):
                 dncache[ADUtils.get_entry_property(lentry, 'distinguishedName').upper()] = cacheitem
         return dncache, sidcache
 
+    def get_scope(self, search_filter):
+        """
+        Restrict a query for objects in the domain to the LDAP filter and
+        search base (DN) that were given on the command line
+        """
+        if self.ad.ldap_filter:
+            search_filter = '(&%s%s)' % (search_filter, self.ad.ldap_filter)
+        return search_filter, self.ad.search_base
+
     def get_groups(self, include_properties=False, acl=False):
         properties = list(GROUP_BASE_ATTRIBUTES)
         if include_properties:
             properties = merge_attributes(properties, OBJECT_PROPERTIES)
         if acl:
             properties += ['nTSecurityDescriptor']
-        entries = self.search(GROUPS_FILTER,
+        search_filter, search_base = self.get_scope(GROUPS_FILTER)
+        entries = self.search(search_filter,
                               properties,
                               generator=True,
-                              query_sd=acl)
+                              query_sd=acl,
+                              search_base=search_base)
         return entries
 
     def get_gpos(self, include_properties=False, acl=False):
@@ -487,10 +498,12 @@ class ADDC(ADComputer):
             properties = merge_attributes(properties, OBJECT_PROPERTIES)
         if acl:
             properties += ['nTSecurityDescriptor']
-        entries = self.search(GPOS_FILTER,
+        search_filter, search_base = self.get_scope(GPOS_FILTER)
+        entries = self.search(search_filter,
                               properties,
                               generator=True,
-                              query_sd=acl)
+                              query_sd=acl,
+                              search_base=search_base)
         return entries
 
     def get_ous(self, include_properties=False, acl=False):
@@ -499,10 +512,12 @@ class ADDC(ADComputer):
             properties = merge_attributes(properties, OBJECT_PROPERTIES)
         if acl:
             properties += ['nTSecurityDescriptor']
-        entries = self.search(OUS_FILTER,
+        search_filter, search_base = self.get_scope(OUS_FILTER)
+        entries = self.search(search_filter,
                               properties,
                               generator=True,
-                              query_sd=acl)
+                              query_sd=acl,
+                              search_base=search_base)
         return entries
 
     def get_containers(self, include_properties=False, acl=False, dn=''):
@@ -511,18 +526,25 @@ class ADDC(ADComputer):
             properties = merge_attributes(properties, OBJECT_PROPERTIES)
         if acl:
             properties += ['nTSecurityDescriptor']
-        entries = self.search(CONTAINERS_FILTER,
+        if dn:
+            return self.search(CONTAINERS_FILTER,
+                               properties,
+                               generator=True,
+                               query_sd=acl,
+                               search_base=dn)
+        search_filter, search_base = self.get_scope(CONTAINERS_FILTER)
+        entries = self.search(search_filter,
                               properties,
                               generator=True,
                               query_sd=acl,
-                              search_base=dn)
-        if dn:
-            return entries
+                              search_base=search_base)
         # CN=Builtin is a builtinDomain object rather than a container, but is also a container in BloodHound
-        builtin_entries = self.search(BUILTIN_DOMAINS_FILTER,
+        search_filter, search_base = self.get_scope(BUILTIN_DOMAINS_FILTER)
+        builtin_entries = self.search(search_filter,
                                       properties,
                                       generator=True,
-                                      query_sd=acl)
+                                      query_sd=acl,
+                                      search_base=search_base)
         configuration_entries = self.search(CONFIGURATION_CONTAINERS_FILTER,
                                             properties,
                                             generator=True,
@@ -563,10 +585,12 @@ class ADDC(ADComputer):
             query = '(|{}{}{})'.format(USERS_FILTER, gmsa_filter, smsa_filter)
         else:
             query = USERS_FILTER
-        entries = self.search(query,
+        search_filter, search_base = self.get_scope(query)
+        entries = self.search(search_filter,
                               properties,
                               generator=True,
-                              query_sd=acl)
+                              query_sd=acl,
+                              search_base=search_base)
         return entries
 
 
@@ -611,10 +635,12 @@ class ADDC(ADComputer):
         else:
             query = '(&(sAMAccountType=805306369))'
 
-        entries = self.search(query,
+        search_filter, search_base = self.get_scope(query)
+        entries = self.search(search_filter,
                               properties,
                               generator=True,
-                              query_sd=acl)
+                              query_sd=acl,
+                              search_base=search_base)
 
         return entries
 
@@ -751,6 +777,9 @@ class AD(object):
         self.groups_dnmap = {} # Group mapping from gid to DN
         self.computers = {}
         self.users = {} # Users by DN
+        # Additional LDAP filter and search base for the object queries
+        self.ldap_filter = ''
+        self.search_base = ''
 
         # Create a resolver object
         self.dnsresolver = resolver.Resolver()
