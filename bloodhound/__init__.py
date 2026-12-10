@@ -69,7 +69,8 @@ class BloodHound(object):
         self.ad.create_objectresolver(self.pdc)
 
 
-    def run(self, collect, num_workers=10, disable_pooling=False, timestamp="", computerfile="", cachefile=None, exclude_dcs=False, fileNamePrefix="", throttle=0, jitter=0, status_interval=0):
+    def run(self, collect, num_workers=10, disable_pooling=False, timestamp="", computerfile="", cachefile=None, exclude_dcs=False, fileNamePrefix="", throttle=0, jitter=0, status_interval=0,
+            port_check_timeout=1000, skip_port_check=False, skip_registry_loggedon=False):
         start_time = time.time()
         if cachefile:
             self.ad.load_cachefile(cachefile)
@@ -110,7 +111,9 @@ class BloodHound(object):
         if do_computer_enum:
             # If we don't have a GC server, don't use it for deconflictation
             have_gc = len(self.ad.gcs()) > 0
-            computer_enum = ComputerEnumerator(self.ad, self.pdc, collect, do_gc_lookup=have_gc, computerfile=computerfile, exclude_dcs=exclude_dcs, throttle=throttle, jitter=jitter, status_interval=status_interval)
+            computer_enum = ComputerEnumerator(self.ad, self.pdc, collect, do_gc_lookup=have_gc, computerfile=computerfile, exclude_dcs=exclude_dcs, throttle=throttle, jitter=jitter, status_interval=status_interval,
+                                               port_check_timeout=port_check_timeout, skip_port_check=skip_port_check,
+                                               skip_registry_loggedon=skip_registry_loggedon)
             computer_enum.enumerate_computers(self.ad.computers, num_workers=num_workers, timestamp=timestamp, fileNamePrefix=fileNamePrefix)
         if 'certservices' in collect or 'caregistry' in collect:
             adcs_enum = ADCSEnumerator(self.ad, self.pdc, collect)
@@ -281,6 +284,18 @@ def main():
     coopts.add_argument('--exclude-dcs',
                         action='store_true',
                         help='Skip DCs during computer enumeration')
+    coopts.add_argument('--portchecktimeout',
+                        metavar='MILLISECONDS',
+                        action='store',
+                        type=int,
+                        default=1000,
+                        help='Timeout of the SMB port check in milliseconds (default: 1000)')
+    coopts.add_argument('--skipportcheck',
+                        action='store_true',
+                        help='Skip checking if the SMB port is open before connecting to computers')
+    coopts.add_argument('--skipregistryloggedon',
+                        action='store_true',
+                        help='Skip collecting logged on users via the remote registry for the Session method')
     coopts.add_argument('--disable-pooling',
                         action='store_true',
                         help='Don\'t use subprocesses for ACL parsing (only for debugging purposes)')
@@ -429,7 +444,10 @@ def main():
                    fileNamePrefix=args.outputprefix,
                    throttle=args.throttle,
                    jitter=args.jitter,
-                   status_interval=args.statusinterval)
+                   status_interval=args.statusinterval,
+                   port_check_timeout=args.portchecktimeout,
+                   skip_port_check=args.skipportcheck,
+                   skip_registry_loggedon=args.skipregistryloggedon)
     #If args --zip is true, the compress output  
     if args.zip or args.zipfilename:
         if args.zipfilename:

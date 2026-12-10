@@ -44,12 +44,13 @@ class ComputerEnumerator(MembershipEnumerator):
     This class extends the MembershipEnumerator class just to inherit the
     membership lookup functions which are also needed for computers.
     """
-    def __init__(self, addomain, addc, collect, do_gc_lookup=True, computerfile="", exclude_dcs=False, throttle=0, jitter=0, status_interval=0):
+    def __init__(self, addomain, addc, collect, do_gc_lookup=True, computerfile="", exclude_dcs=False, throttle=0, jitter=0, status_interval=0,
+                 port_check_timeout=1000, skip_port_check=False, skip_registry_loggedon=False):
         """
         Computer enumeration. Enumerates all computers in the given domain.
         Every domain enumerated will get its own instance of this class.
-        The throttle (delay after each computer) and status interval are in milliseconds,
-        the jitter is a percentage of the throttle.
+        The throttle (delay after each computer), status interval and port check timeout
+        are in milliseconds, the jitter is a percentage of the throttle.
         """
         self.addomain = addomain
         self.addc = addc
@@ -64,6 +65,9 @@ class ComputerEnumerator(MembershipEnumerator):
         self.throttle = throttle
         self.jitter = jitter
         self.status_interval = status_interval
+        self.port_check_timeout = port_check_timeout
+        self.skip_port_check = skip_port_check
+        self.skip_registry_loggedon = skip_registry_loggedon
         self.status_lock = threading.Lock()
         self.finished = 0
         self.last_status = time.time()
@@ -128,7 +132,8 @@ class ComputerEnumerator(MembershipEnumerator):
         logging.debug('Querying computer: %s', hostname)
         c = ADComputer(hostname=hostname, samname=samname, ad=self.addomain, addc=self.addc, objectsid=objectsid)
         c.primarygroup = self.get_primary_membership(entry)
-        if hostname and (not self.exclude_dcs or not ADUtils.is_dc(entry)) and c.try_connect():
+        if hostname and (not self.exclude_dcs or not ADUtils.is_dc(entry)) \
+                and c.try_connect(self.port_check_timeout / 1000.0, self.skip_port_check):
             try:
 
                 if 'session' in self.collect:
@@ -139,7 +144,11 @@ class ComputerEnumerator(MembershipEnumerator):
                     c.rpc_get_local_groups(ADUtils.is_dc(entry))
                 if 'loggedon' in self.collect:
                     loggedon = c.rpc_get_loggedon()
-                    registry_sessions = c.rpc_get_registry_sessions()
+                    if self.skip_registry_loggedon:
+                        c.registry_sessions_collected = False
+                        registry_sessions = []
+                    else:
+                        registry_sessions = c.rpc_get_registry_sessions()
                 else:
                     loggedon = []
                     registry_sessions = []

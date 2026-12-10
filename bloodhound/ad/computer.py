@@ -71,6 +71,7 @@ class ADComputer(object):
         self.sessions = []
         self.loggedon = []
         self.registry_sessions = []
+        self.registry_sessions_collected = True
         self.addr = None
         self.smbconnection = None
         self.TGS = None
@@ -159,7 +160,7 @@ class ADComputer(object):
                 'Results': self.loggedon
             },
             'RegistrySessions': {
-                'Collected': 'loggedon' in collect and not self.permanentfailure,
+                'Collected': 'loggedon' in collect and self.registry_sessions_collected and not self.permanentfailure,
                 'FailureReason': None,
                 'Results': self.registry_sessions
             },
@@ -303,7 +304,7 @@ class ADComputer(object):
 
         return data
 
-    def try_connect(self):
+    def try_connect(self, port_check_timeout=1.0, skip_port_check=False):
         addr = None
         try:
             addr = self.ad.dnscache.get(self.hostname)
@@ -332,11 +333,14 @@ class ADComputer(object):
 
         self.addr = addr
 
+        if skip_port_check:
+            return True
+
         logging.debug('Trying connecting to computer: %s', self.hostname)
         # We ping the host here, this adds a small overhead for setting up an extra socket
         # but saves us from constructing RPC Objects for non-existing hosts. Also RPC over
         # SMB does not support setting a connection timeout, so we catch this here.
-        return ADUtils.tcp_ping(addr, 445)
+        return ADUtils.tcp_ping(addr, 445, port_check_timeout)
 
 
     def get_dc_registry_data(self):
