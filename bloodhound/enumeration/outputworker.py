@@ -26,11 +26,13 @@ import logging
 import codecs
 import json
 
+from bloodhound.enumeration.metadata import dumps
+
 MAX_ENTRIES = 40000
 
 class OutputWorker(object):
     @staticmethod
-    def write_worker(result_q, computers_filename):
+    def write_worker(result_q, computers_filename, methods=0):
         """
             Worker to write the results from the results_q to the given files.
         """
@@ -76,7 +78,7 @@ class OutputWorker(object):
             # Loop file if it gets too big
             if num_computers % MAX_ENTRIES == 0 and num_computers > 0:
                 logging.debug('Rotating output file %s', computers_filename)
-                computers_out.write('],"meta":{"methods":0,"type":"computers","count":%d, "version":6}}' % current_num_computers)
+                computers_out.write('],"meta":' + dumps('computers', current_num_computers, methods) + '}')
                 computers_out.close()
                 filenumber += 1
                 new_filename = computers_filename.replace('.json', '_%02d.json' % filenumber)
@@ -87,12 +89,12 @@ class OutputWorker(object):
 
         logging.debug('Write worker is done, closing files')
         # Write metadata manually
-        computers_out.write('],"meta":{"methods":0,"type":"computers","count":%d, "version":6}}' % current_num_computers)
+        computers_out.write('],"meta":' + dumps('computers', current_num_computers, methods) + '}')
         computers_out.close()
         result_q.task_done()
 
     @staticmethod
-    def membership_write_worker(result_q, enumtype, filename):
+    def membership_write_worker(result_q, enumtype, filename, methods=0):
         """
             Worker to write the results from the results_q to the given file.
             This is for both users and groups
@@ -136,7 +138,7 @@ class OutputWorker(object):
             # Loop file if it gets too big
             if num_members % MAX_ENTRIES == 0 and num_members > 0:
                 logging.debug('Rotating output file %s', filename)
-                membership_out.write('],"meta":{"methods":0,"type":"%s","count":%d, "version":6}}' % (enumtype, current_num_members))
+                membership_out.write('],"meta":' + dumps(enumtype, current_num_members, methods) + '}')
                 membership_out.close()
                 filenumber += 1
                 new_filename = filename.replace('.json', '_%02d.json' % filenumber)
@@ -146,6 +148,6 @@ class OutputWorker(object):
 
         logging.info('Found %d %s', num_members, enumtype)
         # Write metadata manually
-        membership_out.write('],"meta":{"methods":0,"type":"%s","count":%d, "version":6}}' % (enumtype, current_num_members))
+        membership_out.write('],"meta":' + dumps(enumtype, current_num_members, methods) + '}')
         membership_out.close()
         result_q.task_done()

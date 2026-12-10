@@ -29,6 +29,7 @@ import calendar
 from bloodhound.ad.utils import ADUtils, AceResolver
 from bloodhound.ad.trusts import ADDomainTrust
 from bloodhound.enumeration.acls import parse_binary_acl
+from bloodhound.enumeration.metadata import meta, methods_value
 
 class DomainEnumerator(object):
     """
@@ -86,11 +87,7 @@ class DomainEnumerator(object):
         # Initialize json structure
         datastruct = {
             "data": [],
-            "meta": {
-                "type": "domains",
-                "count": 0,
-                "version":6
-            }
+            "meta": meta('domains', 0, methods_value(collect))
         }
         # Get functional level
         level_id = ADUtils.get_entry_property(domain_object, 'msds-behavior-version')

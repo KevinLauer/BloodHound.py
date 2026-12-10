@@ -28,6 +28,7 @@ import traceback
 import codecs
 from impacket.dcerpc.v5.rpcrt import DCERPCException
 from bloodhound.enumeration.outputworker import OutputWorker
+from bloodhound.enumeration.metadata import methods_value
 from bloodhound.enumeration.memberships import MembershipEnumerator
 from bloodhound.ad.computer import ADComputer
 from bloodhound.ad.utils import ADUtils
@@ -54,6 +55,7 @@ class ComputerEnumerator(MembershipEnumerator):
         self.do_gc_lookup = do_gc_lookup
         # Store collection methods specified
         self.collect = collect
+        self.methods = methods_value(collect)
         self.exclude_dcs = exclude_dcs
         if computerfile:
             logging.info('Limiting enumeration to FQDNs in %s', computerfile)
@@ -70,9 +72,9 @@ class ComputerEnumerator(MembershipEnumerator):
 
         result_q = queue.Queue()
         if (fileNamePrefix != None):
-            results_worker = threading.Thread(target=OutputWorker.write_worker, args=(result_q, fileNamePrefix + '_' + timestamp + 'computers.json'))
+            results_worker = threading.Thread(target=OutputWorker.write_worker, args=(result_q, fileNamePrefix + '_' + timestamp + 'computers.json', self.methods))
         else:
-            results_worker = threading.Thread(target=OutputWorker.write_worker, args=(result_q, timestamp + 'computers.json'))
+            results_worker = threading.Thread(target=OutputWorker.write_worker, args=(result_q, timestamp + 'computers.json', self.methods))
         results_worker.daemon = True
         results_worker.start()
         logging.info('Starting computer enumeration with %d workers', num_workers)

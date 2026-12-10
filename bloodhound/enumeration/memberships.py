@@ -31,6 +31,7 @@ from bloodhound.ad.computer import ADComputer
 from bloodhound.ad.structures import LDAP_SID
 from bloodhound.enumeration.acls import AclEnumerator, parse_binary_acl
 from bloodhound.enumeration.outputworker import OutputWorker
+from bloodhound.enumeration.metadata import methods_value
 
 class MembershipEnumerator(object):
     """
@@ -46,6 +47,7 @@ class MembershipEnumerator(object):
         self.addc = addc
         # Store collection methods specified
         self.collect = collect
+        self.methods = methods_value(collect)
         self.disable_pooling = disable_pooling
         self.aclenumerator = AclEnumerator(addomain, addc, collect)
         self.aceresolver = AceResolver(addomain, addomain.objectresolver)
@@ -134,7 +136,7 @@ class MembershipEnumerator(object):
 
         # Use a separate queue for processing the results
         self.result_q = queue.Queue()
-        results_worker = threading.Thread(target=OutputWorker.membership_write_worker, args=(self.result_q, 'users', filename))
+        results_worker = threading.Thread(target=OutputWorker.membership_write_worker, args=(self.result_q, 'users', filename, self.methods))
         results_worker.daemon = True
         results_worker.start()
 
@@ -267,7 +269,7 @@ class MembershipEnumerator(object):
 
         # Use a separate queue for processing the results
         self.result_q = queue.Queue()
-        results_worker = threading.Thread(target=OutputWorker.membership_write_worker, args=(self.result_q, 'groups', filename))
+        results_worker = threading.Thread(target=OutputWorker.membership_write_worker, args=(self.result_q, 'groups', filename, self.methods))
         results_worker.daemon = True
         results_worker.start()
 
@@ -371,7 +373,7 @@ class MembershipEnumerator(object):
 
         # Use a separate queue for processing the results
         self.result_q = queue.Queue()
-        results_worker = threading.Thread(target=OutputWorker.membership_write_worker, args=(self.result_q, 'computers', filename))
+        results_worker = threading.Thread(target=OutputWorker.membership_write_worker, args=(self.result_q, 'computers', filename, self.methods))
         results_worker.daemon = True
         results_worker.start()
 
@@ -433,7 +435,7 @@ class MembershipEnumerator(object):
 
         # Use a separate queue for processing the results
         self.result_q = queue.Queue()
-        results_worker = threading.Thread(target=OutputWorker.membership_write_worker, args=(self.result_q, 'gpos', filename))
+        results_worker = threading.Thread(target=OutputWorker.membership_write_worker, args=(self.result_q, 'gpos', filename, self.methods))
         results_worker.daemon = True
         results_worker.start()
 
@@ -519,7 +521,7 @@ class MembershipEnumerator(object):
 
         # Use a separate queue for processing the results
         self.result_q = queue.Queue()
-        results_worker = threading.Thread(target=OutputWorker.membership_write_worker, args=(self.result_q, 'ous', filename))
+        results_worker = threading.Thread(target=OutputWorker.membership_write_worker, args=(self.result_q, 'ous', filename, self.methods))
         results_worker.daemon = True
         results_worker.start()
 
@@ -639,7 +641,7 @@ class MembershipEnumerator(object):
 
         # Use a separate queue for processing the results
         self.result_q = queue.Queue()
-        results_worker = threading.Thread(target=OutputWorker.membership_write_worker, args=(self.result_q, 'containers', filename))
+        results_worker = threading.Thread(target=OutputWorker.membership_write_worker, args=(self.result_q, 'containers', filename, self.methods))
         results_worker.daemon = True
         results_worker.start()
 
