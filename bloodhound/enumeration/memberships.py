@@ -38,7 +38,7 @@ class MembershipEnumerator(object):
     Contains the dumping functions which
     methods from the bloodhound.ad module.
     """
-    def __init__(self, addomain, addc, collect, disable_pooling):
+    def __init__(self, addomain, addc, collect, disable_pooling, gpo_processor=None):
         """
         Membership enumeration. Enumerates all groups/users/other memberships.
         """
@@ -50,6 +50,8 @@ class MembershipEnumerator(object):
         self.disable_pooling = disable_pooling
         self.aclenumerator = AclEnumerator(addomain, addc, collect)
         self.aceresolver = AceResolver(addomain, addomain.objectresolver)
+        # Processor for GPO local groups, used for OUs
+        self.gpo_processor = gpo_processor
         self.result_q = None
 
     def get_membership(self, member):
@@ -595,6 +597,10 @@ class MembershipEnumerator(object):
                         ou['Links'].append(link)
                     except TypeError:
                         logging.warning('Could not resolve GPO link to {0}'.format(gplink_dn))
+
+            if self.gpo_processor:
+                ou['GPOChanges'] = self.gpo_processor.get_gpo_changes(ADUtils.get_entry_property(entry, 'gPLink', ''),
+                                                                      ADUtils.get_entry_property(entry, 'distinguishedName'))
             
             # Create cache entry for links
             link_output = {
@@ -870,7 +876,7 @@ class MembershipEnumerator(object):
         """
         self.enumerate_users(timestamp, fileNamePrefix)
         self.enumerate_groups(timestamp, fileNamePrefix)
-        if 'container' in self.collect:
+        if 'container' in self.collect or 'gpolocalgroup' in self.collect:
             self.do_container_collection(timestamp, fileNamePrefix)
         if not ('localadmin' in self.collect
                 or 'session' in self.collect

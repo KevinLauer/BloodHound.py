@@ -41,7 +41,8 @@ If you want to restrict collection, specify the `--collectionmethod` parameter, 
 - *PSRemote* - Performs Remote Management (PS Remoting) Users collection
 - *CertServices* - Performs AD Certificate Services collection (certificate templates, Enterprise CAs, root CAs, AIA CAs, NTAuth store and issuance policies)
 - *Site* - Performs AD site collection (sites, site servers and site subnets)
-- *DCOnly* - Runs all collection methods that can be queried from the DC only, no connection to member hosts/servers needed. This is equal to Group,Acl,Trusts,ObjectProps,Container,CertServices,Site
+- *GPOLocalGroup* - Collects the local group memberships (Administrators, Remote Desktop Users, DCOM Users, Remote Management Users) that are set with Group Policy, by reading the GPOs from SYSVOL
+- *DCOnly* - Runs all collection methods that can be queried from the DC only, no connection to member hosts/servers needed. This is equal to Group,Acl,Trusts,ObjectProps,Container,CertServices,Site,GPOLocalGroup
 - *Session* - Performs session collection
 - *Acl* - Performs ACL collection
 - *Trusts* - Performs domain trust enumeration
@@ -56,7 +57,7 @@ You can override some of the automatic detection options, such as the hostname o
 
 ## Limitations
 BloodHound.py currently has the following limitations:
-- Supports most, but not all BloodHound (SharpHound) features. Currently GPO local groups are not supported, all other collection methods are implemented.
+- Supports most, but not all BloodHound (SharpHound) features.
 
 ## Docker usage
 1. Build container  

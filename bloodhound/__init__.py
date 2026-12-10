@@ -31,6 +31,7 @@ from bloodhound.enumeration.memberships import MembershipEnumerator
 from bloodhound.enumeration.domains import DomainEnumerator
 from bloodhound.enumeration.adcs import ADCSEnumerator
 from bloodhound.enumeration.sites import SiteEnumerator
+from bloodhound.enumeration.gpolocalgroups import GPOLocalGroupProcessor
 
 """
 BloodHound.py is a Python port of BloodHound, designed to run on Linux and Windows.
@@ -74,18 +75,23 @@ class BloodHound(object):
 
         # Check early if we should enumerate computers as well
         do_computer_enum = any(method in collect for method in ['localadmin', 'session', 'loggedon', 'experimental', 'rdp', 'dcom', 'psremote'])
+        # Shared by the OU and domain enumeration, so GPOs are only read once
+        if 'gpolocalgroup' in collect:
+            gpo_processor = GPOLocalGroupProcessor(self.ad, self.pdc)
+        else:
+            gpo_processor = None
 
         if 'group' in collect or 'objectprops' in collect or 'acl' in collect:
             # Fetch domains for later, computers if needed
             self.pdc.prefetch_info('objectprops' in collect, 'acl' in collect, cache_computers=do_computer_enum)
             # Initialize enumerator
-            membership_enum = MembershipEnumerator(self.ad, self.pdc, collect, disable_pooling)
+            membership_enum = MembershipEnumerator(self.ad, self.pdc, collect, disable_pooling, gpo_processor)
             membership_enum.enumerate_memberships(timestamp=timestamp, fileNamePrefix=fileNamePrefix)
-        elif 'container' in collect:
+        elif 'container' in collect or 'gpolocalgroup' in collect:
             # Fetch domains for later, computers if needed
             self.pdc.prefetch_info('objectprops' in collect, 'acl' in collect, cache_computers=do_computer_enum)
             # Initialize enumerator
-            membership_enum = MembershipEnumerator(self.ad, self.pdc, collect, disable_pooling)
+            membership_enum = MembershipEnumerator(self.ad, self.pdc, collect, disable_pooling, gpo_processor)
             membership_enum.do_container_collection(timestamp=timestamp)
         elif do_computer_enum:
             # We need to know which computers to query regardless
@@ -94,9 +100,11 @@ class BloodHound(object):
         elif 'trusts' in collect or 'certservices' in collect or 'site' in collect:
             # Prefetch domains
             self.pdc.get_domains('acl' in collect)
-        if 'trusts' in collect or 'acl' in collect or 'objectprops' in collect:
+        if 'trusts' in collect or 'acl' in collect or 'objectprops' in collect or 'gpolocalgroup' in collect:
             trusts_enum = DomainEnumerator(self.ad, self.pdc)
-            trusts_enum.dump_domain(collect,timestamp=timestamp,fileNamePrefix=fileNamePrefix)
+            trusts_enum.dump_domain(collect,timestamp=timestamp,fileNamePrefix=fileNamePrefix,gpo_processor=gpo_processor)
+        if gpo_processor:
+            gpo_processor.close()
         if do_computer_enum:
             # If we don't have a GC server, don't use it for deconflictation
             have_gc = len(self.ad.gcs()) > 0
@@ -119,12 +127,12 @@ def resolve_collection_methods(methods):
     """
     valid_methods = ['group', 'localadmin', 'session', 'trusts', 'default', 'all', 'loggedon',
                      'objectprops', 'experimental', 'acl', 'dcom', 'rdp', 'psremote', 'dconly',
-                     'container', 'certservices', 'site']
+                     'container', 'certservices', 'site', 'gpolocalgroup']
     default_methods = ['group', 'localadmin', 'session', 'trusts']
     # Similar to SharpHound, All is not really all, it excludes loggedon
-    all_methods = ['group', 'localadmin', 'session', 'trusts', 'objectprops', 'acl', 'dcom', 'rdp', 'psremote', 'container', 'certservices', 'site']
+    all_methods = ['group', 'localadmin', 'session', 'trusts', 'objectprops', 'acl', 'dcom', 'rdp', 'psremote', 'container', 'certservices', 'site', 'gpolocalgroup']
     # DC only, does not collect to computers
-    dconly_methods = ['group', 'trusts', 'objectprops', 'acl', 'container', 'certservices', 'site']
+    dconly_methods = ['group', 'trusts', 'objectprops', 'acl', 'container', 'certservices', 'site', 'gpolocalgroup']
     if ',' in methods:
         method_list = [method.lower() for method in methods.split(',')]
         validated_methods = []
@@ -180,7 +188,7 @@ def main():
                         default='Default',
                         help='Which information to collect. Supported: Group, LocalAdmin, Session, '
                              'Trusts, Default (all previous), DCOnly (no computer connections), DCOM, RDP,'
-                             'PSRemote, LoggedOn, Container, ObjectProps, ACL, CertServices, Site, All (all except LoggedOn). '
+                             'PSRemote, LoggedOn, Container, ObjectProps, ACL, CertServices, Site, GPOLocalGroup, All (all except LoggedOn). '
                              'You can specify more than one by separating them with a comma. (default: Default)')
     parser.add_argument('-d',
                         '--domain',

@@ -45,7 +45,7 @@ class DomainEnumerator(object):
         self.addomain = addomain
         self.addc = addc
 
-    def dump_domain(self, collect, timestamp="", filename='domains.json', fileNamePrefix=""):
+    def dump_domain(self, collect, timestamp="", filename='domains.json', fileNamePrefix="", gpo_processor=None):
         if (fileNamePrefix != None):
             filename = fileNamePrefix + "_" + timestamp + filename
         else:
@@ -178,6 +178,10 @@ class DomainEnumerator(object):
                         domain['Links'].append(link)
                     except TypeError:
                         logging.warning('Could not resolve GPO link to {0}'.format(gplink_dn))
+
+        if gpo_processor:
+            domain['GPOChanges'] = gpo_processor.get_gpo_changes(ADUtils.get_entry_property(domain_object, 'gPLink', ''),
+                                                                 ADUtils.get_entry_property(domain_object, 'distinguishedName'))
 
         # Single domain only
         datastruct['meta']['count'] = 1
